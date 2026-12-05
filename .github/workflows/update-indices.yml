@@ -1,0 +1,49 @@
+name: Atualizar Índices Oficiais (BCB / IBGE)
+
+on:
+  schedule:
+    # Diariamente às 09:00 BRT (12:00 UTC)
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-indices:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Baixar séries oficiais do BCB SGS e IBGE
+        run: python3 scripts/fetch_indices.py
+
+      - name: Verificar se houve alteração nas séries
+        id: check
+        run: |
+          python3 -c '
+          import json, os, subprocess
+          cur = json.load(open("public/data/indices.json", encoding="utf-8"))
+          try:
+              prev = json.loads(subprocess.check_output(["git", "show", "HEAD:public/data/indices.json"], text=True))
+          except Exception:
+              prev = {}
+          changed = cur.get("series") != prev.get("series")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"changed={str(changed).lower()}\n")
+          '
+
+      - name: Commit e push dos novos índices
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/data/indices.json
+          git commit -m "chore(indices): atualização automática BCB/IBGE ($(date -u +'%Y-%m-%d'))"
+          git push

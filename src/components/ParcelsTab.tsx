@@ -1,0 +1,662 @@
+import React, { useMemo, useState } from 'react';
+import { ClipboardPaste, Layers, Plus, Trash2, ArrowUpDown } from 'lucide-react';
+import type {
+  InterestStartMode,
+  Parcel,
+  ParcelCategory,
+  ParcelResult,
+  UpdateRegime,
+} from '../types/calculator';
+import { generateBatchSeries, parseSpreadsheetPaste } from '../engine/batchParser';
+import { formatBRL, formatDateBR, formatFactor, formatPercent } from '../utils/format';
+
+interface Props {
+  parcels: Parcel[];
+  parcelResults: ParcelResult[];
+  regimes: UpdateRegime[];
+  defaultRegimeId: string;
+  onChange: (parcels: Parcel[]) => void;
+}
+
+const CATEGORY_LABELS: Record<ParcelCategory, string> = {
+  PRINCIPAL: 'Principal',
+  DANO_MATERIAL: 'Dano Material',
+  DANO_MORAL: 'Dano Moral',
+  ALUGUEL_PENSAO: 'Aluguel / Pensão / Prestação',
+  CUSTAS_RESSARCIMENTO: 'Custas / Ressarcimento',
+  ABATIMENTO: 'Abatimento / Pagamento Parcial',
+};
+
+export const ParcelsTab: React.FC<Props> = ({
+  parcels,
+  parcelResults,
+  regimes,
+  defaultRegimeId,
+  onChange,
+}) => {
+  const [entryMode, setEntryMode] = useState<'INDIVIDUAL' | 'SERIES' | 'PASTE'>('INDIVIDUAL');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkRegimeId, setBulkRegimeId] = useState(defaultRegimeId);
+
+  // Individual form
+  const [indDesc, setIndDesc] = useState('');
+  const [indCat, setIndCat] = useState<ParcelCategory>('PRINCIPAL');
+  const [indDate, setIndDate] = useState('2023-01-10');
+  const [indAmount, setIndAmount] = useState('');
+  const [indRegimeId, setIndRegimeId] = useState(defaultRegimeId);
+  const [indInterestOverride, setIndInterestOverride] = useState<InterestStartMode | ''>('');
+
+  // Series form
+  const [serStart, setSerStart] = useState('2023-01-10');
+  const [serEnd, setSerEnd] = useState('2024-12-10');
+  const [serFreq, setSerFreq] = useState(1);
+  const [serAmount, setSerAmount] = useState('1500');
+  const [serTemplate, setSerTemplate] = useState('Prestação {MM/AAAA}');
+  const [serCat, setSerCat] = useState<ParcelCategory>('ALUGUEL_PENSAO');
+  const [serRegimeId, setSerRegimeId] = useState(defaultRegimeId);
+  const [serThirteenth, setSerThirteenth] = useState(false);
+  const [serAdj, setSerAdj] = useState(0);
+
+  // Paste form
+  const [pasteText, setPasteText] = useState('');
+  const [pasteCat, setPasteCat] = useState<ParcelCategory>('PRINCIPAL');
+  const [pasteRegimeId, setPasteRegimeId] = useState(defaultRegimeId);
+
+  const pastePreview = useMemo(
+    () => parseSpreadsheetPaste(pasteText, pasteCat),
+    [pasteText, pasteCat]
+  );
+
+  const resultMap = useMemo(() => {
+    const m = new Map<string, ParcelResult>();
+    for (const pr of parcelResults) m.set(pr.parcel.id, pr);
+    return m;
+  }, [parcelResults]);
+
+  const addIndividual = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = Number(indAmount.replace(/\./g, '').replace(',', '.'));
+    if (!indDate || !Number.isFinite(val) || val <= 0) return;
+    const next: Parcel = {
+      id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      description:
+        indDesc.trim() || `${CATEGORY_LABELS[indCat]} (${formatDateBR(indDate)})`,
+      category: indCat,
+      date: indDate,
+      amount: val,
+      regimeId: indRegimeId || defaultRegimeId,
+      interestStartOverride: indInterestOverride,
+    };
+    onChange([...parcels, next]);
+    setIndDesc('');
+    setIndAmount('');
+  };
+
+  const addSeries = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = Number(serAmount.replace(/\./g, '').replace(',', '.'));
+    if (!serStart || !serEnd || !Number.isFinite(val) || val <= 0) return;
+    const generated = generateBatchSeries({
+      startDate: serStart,
+      endDate: serEnd,
+      frequencyMonths: serFreq,
+      amount: val,
+      descriptionTemplate: serTemplate,
+      category: serCat,
+      regimeId: serRegimeId || defaultRegimeId,
+      includeThirteenth: serThirteenth,
+      annualAdjustmentPercent: serAdj,
+    });
+    if (generated.length > 0) {
+      onChange([...parcels, ...generated]);
+    }
+  };
+
+  const importPaste = () => {
+    if (pastePreview.rows.length === 0) return;
+    const created: Parcel[] = pastePreview.rows.map((r, i) => ({
+      id: `p-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+      description: r.description,
+      category: r.category,
+      date: r.date,
+      amount: r.amount,
+      regimeId: pasteRegimeId || defaultRegimeId,
+    }));
+    onChange([...parcels, ...created]);
+    setPasteText('');
+  };
+
+  const updateParcel = (id: string, patch: Partial<Parcel>) => {
+    onChange(parcels.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  };
+
+  const removeParcel = (id: string) => {
+    onChange(parcels.filter((p) => p.id !== id));
+    const next = new Set(selectedIds);
+    next.delete(id);
+    setSelectedIds(next);
+  };
+
+  const toggleSelect = (id: string) => {
+    const next = new Set(selectedIds);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelectedIds(next);
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === parcels.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(parcels.map((p) => p.id)));
+    }
+  };
+
+  const applyBulkRegime = () => {
+    if (selectedIds.size === 0) return;
+    onChange(
+      parcels.map((p) => (selectedIds.has(p.id) ? { ...p, regimeId: bulkRegimeId } : p))
+    );
+  };
+
+  const deleteSelected = () => {
+    if (selectedIds.size === 0) return;
+    onChange(parcels.filter((p) => !selectedIds.has(p.id)));
+    setSelectedIds(new Set());
+  };
+
+  const sortByDate = () => {
+    onChange([...parcels].sort((a, b) => a.date.localeCompare(b.date)));
+  };
+
+  return (
+    <div>
+      <div className="section-header">
+        <div>
+          <h2 className="section-title">Parcelas, Ressarcimentos e Abatimentos</h2>
+          <p className="section-subtitle">
+            Lance verbas individuais, gere séries periódicas em lote ou cole diretamente do Excel /
+            Google Sheets. Cada parcela pode usar um regime próprio de correção e juros.
+          </p>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="subtabs">
+          <button
+            type="button"
+            className={`subtab ${entryMode === 'INDIVIDUAL' ? 'active' : ''}`}
+            onClick={() => setEntryMode('INDIVIDUAL')}
+          >
+            <Plus size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
+            Lançamento Individual
+          </button>
+          <button
+            type="button"
+            className={`subtab ${entryMode === 'SERIES' ? 'active' : ''}`}
+            onClick={() => setEntryMode('SERIES')}
+          >
+            <Layers size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
+            Lote – Série Periódica (Mensal / Anual)
+          </button>
+          <button
+            type="button"
+            className={`subtab ${entryMode === 'PASTE' ? 'active' : ''}`}
+            onClick={() => setEntryMode('PASTE')}
+          >
+            <ClipboardPaste size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
+            Lote – Colar da Planilha (Excel / CSV)
+          </button>
+        </div>
+
+        {entryMode === 'INDIVIDUAL' && (
+          <form onSubmit={addIndividual}>
+            <div className="grid-4">
+              <div className="field">
+                <label>Categoria</label>
+                <select
+                  value={indCat}
+                  onChange={(e) => setIndCat(e.target.value as ParcelCategory)}
+                >
+                  {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Data (Vencimento / Evento / Desembolso)</label>
+                <input
+                  type="date"
+                  required
+                  value={indDate}
+                  onChange={(e) => setIndDate(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Valor Original (R$)</label>
+                <input
+                  type="text"
+                  required
+                  value={indAmount}
+                  onChange={(e) => setIndAmount(e.target.value)}
+                  placeholder="Ex.: 15000,00"
+                />
+              </div>
+              <div className="field">
+                <label>Descrição</label>
+                <input
+                  value={indDesc}
+                  onChange={(e) => setIndDesc(e.target.value)}
+                  placeholder="Ex.: Indenização por danos morais"
+                />
+              </div>
+              <div className="field" style={{ gridColumn: 'span 2' }}>
+                <label>Regime de Correção e Juros</label>
+                <select
+                  value={indRegimeId}
+                  onChange={(e) => setIndRegimeId(e.target.value)}
+                >
+                  {regimes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Marco de Juros (opcional)</label>
+                <select
+                  value={indInterestOverride}
+                  onChange={(e) =>
+                    setIndInterestOverride(e.target.value as InterestStartMode | '')
+                  }
+                >
+                  <option value="">Usar padrão do regime</option>
+                  <option value="PARCEL_DATE">Data da parcela</option>
+                  <option value="CITACAO">Data da citação</option>
+                  <option value="AJUIZAMENTO">Data do ajuizamento</option>
+                  <option value="TRANSITO">Trânsito em julgado</option>
+                </select>
+              </div>
+              <div className="field" style={{ justifyContent: 'flex-end' }}>
+                <button type="submit" className="btn btn-primary" style={{ height: 37 }}>
+                  <Plus size={15} /> Incluir Parcela
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {entryMode === 'SERIES' && (
+          <form onSubmit={addSeries}>
+            <div className="grid-4">
+              <div className="field">
+                <label>Categoria</label>
+                <select
+                  value={serCat}
+                  onChange={(e) => setSerCat(e.target.value as ParcelCategory)}
+                >
+                  {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Data Inicial</label>
+                <input
+                  type="date"
+                  required
+                  value={serStart}
+                  onChange={(e) => setSerStart(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Data Final</label>
+                <input
+                  type="date"
+                  required
+                  value={serEnd}
+                  onChange={(e) => setSerEnd(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Periodicidade</label>
+                <select
+                  value={serFreq}
+                  onChange={(e) => setSerFreq(Number(e.target.value))}
+                >
+                  <option value={1}>Mensal</option>
+                  <option value={2}>Bimestral</option>
+                  <option value={3}>Trimestral</option>
+                  <option value={6}>Semestral</option>
+                  <option value={12}>Anual</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Valor por Parcela (R$)</label>
+                <input
+                  type="text"
+                  required
+                  value={serAmount}
+                  onChange={(e) => setSerAmount(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Modelo de Descrição</label>
+                <input
+                  value={serTemplate}
+                  onChange={(e) => setSerTemplate(e.target.value)}
+                  placeholder="Ex.: Aluguel {MM/AAAA}"
+                />
+                <span className="field-hint">Use {'{MM/AAAA}'} ou {'{N}'}.</span>
+              </div>
+              <div className="field">
+                <label>Regime de Atualização</label>
+                <select
+                  value={serRegimeId}
+                  onChange={(e) => setSerRegimeId(e.target.value)}
+                >
+                  {regimes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Reajuste Anual da Série (%)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={serAdj}
+                  onChange={(e) => setSerAdj(Number(e.target.value) || 0)}
+                />
+              </div>
+            </div>
+            <div
+              style={{
+                marginTop: 14,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 12,
+              }}
+            >
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={serThirteenth}
+                  onChange={(e) => setSerThirteenth(e.target.checked)}
+                />
+                <span>Incluir 13º / parcela extra anual em dezembro</span>
+              </label>
+              <button type="submit" className="btn btn-primary">
+                <Layers size={15} /> Gerar Parcelas em Lote
+              </button>
+            </div>
+          </form>
+        )}
+
+        {entryMode === 'PASTE' && (
+          <div>
+            <div className="grid-2" style={{ marginBottom: 12 }}>
+              <div className="field">
+                <label>Categoria Padrão (valores negativos viram Abatimento)</label>
+                <select
+                  value={pasteCat}
+                  onChange={(e) => setPasteCat(e.target.value as ParcelCategory)}
+                >
+                  {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Regime de Atualização</label>
+                <select
+                  value={pasteRegimeId}
+                  onChange={(e) => setPasteRegimeId(e.target.value)}
+                >
+                  {regimes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="field">
+              <label>Cole as linhas (Data [TAB ou ;] Valor [TAB ou ;] Descrição opcional)</label>
+              <textarea
+                rows={6}
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder={'10/01/2023\t2.500,00\tAluguel jan/2023\n10/02/2023\t2.500,00\tAluguel fev/2023\n15/06/2023\t-1.000,00\tPagamento parcial'}
+              />
+            </div>
+            {pastePreview.errors.length > 0 && (
+              <div className="notice-box" style={{ marginTop: 10 }}>
+                {pastePreview.errors.slice(0, 4).map((err, i) => (
+                  <div key={i}>{err}</div>
+                ))}
+              </div>
+            )}
+            <div
+              style={{
+                marginTop: 12,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <span className="field-hint">
+                {pastePreview.rows.length} linha(s) pronta(s) para importação.
+              </span>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={pastePreview.rows.length === 0}
+                onClick={importPaste}
+              >
+                <ClipboardPaste size={15} /> Importar {pastePreview.rows.length} Parcela(s)
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Lista de parcelas */}
+      <div className="card">
+        <div className="card-title">
+          <span>Parcelas Lançadas ({parcels.length})</span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {selectedIds.size > 0 && (
+              <>
+                <select
+                  value={bulkRegimeId}
+                  onChange={(e) => setBulkRegimeId(e.target.value)}
+                  style={{
+                    padding: '5px 8px',
+                    borderRadius: 6,
+                    border: '1px solid var(--dm-line)',
+                    background: 'var(--dm-paper)',
+                    fontSize: 12,
+                  }}
+                >
+                  {regimes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="btn btn-sm" onClick={applyBulkRegime}>
+                  Aplicar regime ({selectedIds.size})
+                </button>
+                <button type="button" className="btn btn-sm btn-danger" onClick={deleteSelected}>
+                  <Trash2 size={13} /> Excluir ({selectedIds.size})
+                </button>
+              </>
+            )}
+            <button type="button" className="btn btn-sm" onClick={sortByDate}>
+              <ArrowUpDown size={13} /> Ordenar por data
+            </button>
+          </div>
+        </div>
+
+        {parcels.length === 0 ? (
+          <p className="section-subtitle">
+            Nenhuma parcela lançada ainda. Use o formulário acima para incluir parcelas individuais
+            ou em lote.
+          </p>
+        ) : (
+          <div className="table-wrap">
+            <table className="dm-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 32 }}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.size === parcels.length && parcels.length > 0}
+                      onChange={toggleSelectAll}
+                    />
+                  </th>
+                  <th>Data</th>
+                  <th>Categoria</th>
+                  <th>Descrição</th>
+                  <th>Regime</th>
+                  <th className="num">Original</th>
+                  <th className="num">Fator</th>
+                  <th className="num">Corrigido</th>
+                  <th className="num">Juros</th>
+                  <th className="num">Subtotal</th>
+                  <th style={{ width: 40 }}></th>
+                </tr>
+              </thead>
+              <tbody>
+                {parcels.map((p) => {
+                  const res = resultMap.get(p.id);
+                  const isAbat = p.category === 'ABATIMENTO';
+                  return (
+                    <tr key={p.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(p.id)}
+                          onChange={() => toggleSelect(p.id)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="date"
+                          value={p.date}
+                          onChange={(e) => updateParcel(p.id, { date: e.target.value })}
+                          style={{
+                            border: '1px solid transparent',
+                            background: 'transparent',
+                            padding: '2px 4px',
+                            width: 128,
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <span className={`pill ${isAbat ? 'pill-negative' : ''}`}>
+                          {CATEGORY_LABELS[p.category]}
+                        </span>
+                      </td>
+                      <td>
+                        <input
+                          value={p.description}
+                          onChange={(e) => updateParcel(p.id, { description: e.target.value })}
+                          style={{
+                            border: '1px solid transparent',
+                            background: 'transparent',
+                            width: '100%',
+                            minWidth: 150,
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          value={p.regimeId}
+                          onChange={(e) => updateParcel(p.id, { regimeId: e.target.value })}
+                          style={{
+                            border: '1px solid var(--dm-line)',
+                            background: 'var(--dm-paper)',
+                            borderRadius: 6,
+                            padding: '4px 6px',
+                            fontSize: 12,
+                            maxWidth: 210,
+                          }}
+                        >
+                          {regimes.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="num">
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={p.amount}
+                          onChange={(e) =>
+                            updateParcel(p.id, { amount: Math.abs(Number(e.target.value) || 0) })
+                          }
+                          style={{
+                            width: 105,
+                            textAlign: 'right',
+                            border: '1px solid var(--dm-line)',
+                            borderRadius: 6,
+                            padding: '4px 6px',
+                            background: 'var(--dm-paper)',
+                          }}
+                        />
+                      </td>
+                      <td className="num">{res ? formatFactor(res.correctionFactor) : '–'}</td>
+                      <td className="num">{res ? formatBRL(res.correctedAmount) : '–'}</td>
+                      <td className="num">
+                        {res ? (
+                          <span title={formatPercent(res.totalInterestRatePercent, 2)}>
+                            {formatBRL(res.interestAmount + res.compensatoryAmount)}
+                          </span>
+                        ) : (
+                          '–'
+                        )}
+                      </td>
+                      <td className={`num ${isAbat ? '' : 'money'}`}>
+                        {res
+                          ? isAbat
+                            ? `− ${formatBRL(res.subtotal)}`
+                            : formatBRL(res.subtotal)
+                          : '–'}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost btn-danger"
+                          onClick={() => removeParcel(p.id)}
+                          title="Excluir parcela"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
