@@ -16,6 +16,12 @@ export function printableCalcId(state: CalculationState): string | null {
   return contentHash(state) === state.cloudSavedHash ? state.calcId : null;
 }
 
+/** Cálculo salvo do qual este foi copiado (só sai junto com a opção de identificador). */
+export function printableBasedOn(state: CalculationState): string | null {
+  if (!state.exportOptions.showCalcId || !state.basedOn?.id) return null;
+  return state.basedOn.id;
+}
+
 export const CATEGORY_LABELS: Record<string, string> = {
   PRINCIPAL: 'Principal',
   DANO_MATERIAL: 'Dano Material',
@@ -168,6 +174,8 @@ export function buildExportRows(
     header.push(['Identificador do cálculo', cid]);
     header.push(['Reabrir o cálculo em', calcLink(cid)]);
   }
+  const origin = printableBasedOn(state);
+  if (origin) header.push(['Elaborado a partir do cálculo', origin]);
   if (opts.showTitle && state.title) header.push(['Cálculo', state.title]);
   if (opts.showProcessData) {
     if (ci.processNumber) header.push(['Processo', ci.processNumber]);

@@ -23,6 +23,7 @@ import {
   exportCSV,
   exportXLSX,
   periodRange,
+  printableBasedOn,
   printableCalcId,
   usedRegimes,
 } from '../engine/exporters';
@@ -36,7 +37,7 @@ interface Props {
   db: IndicesDatabase | null;
   onExportOptionsChange: (next: ExportOptions) => void;
   /** Salva a versão atual na nuvem (usado antes de exportar, para que o identificador corresponda) */
-  onSaveCloud: () => Promise<void>;
+  onSaveCloud: () => Promise<unknown>;
 }
 
 const OPTION_LABELS: Array<[keyof ExportOptions, string, string?]> = [
@@ -113,6 +114,7 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
   latest.current = { state, result };
   const cloudDirty = !!state.cloudSavedAt && contentHash(state) !== state.cloudSavedHash;
   const shownId = printableCalcId(state);
+  const originId = printableBasedOn(state);
   const [cloudErr, setCloudErr] = useState('');
 
   const run = async (label: string, fn: () => void | Promise<void>) => {
@@ -233,6 +235,11 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
           <div className="report-calc-id">
             <strong>Identificador do cálculo:</strong> <span className="calc-id-code">{shownId}</span>
             <span className="report-calc-link"> · reabra em {calcLink(shownId)}</span>
+          </div>
+        )}
+        {originId && (
+          <div className="report-calc-id">
+            <strong>Elaborado a partir do cálculo:</strong> <span className="calc-id-code">{originId}</span>
           </div>
         )}
         {opts.showTitle && state.title && <h3 className="report-title">{state.title}</h3>}

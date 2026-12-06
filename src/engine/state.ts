@@ -272,12 +272,37 @@ export function normalizeState(raw: unknown): CalculationState {
     calcId: normalizeCalcId(s.calcId || '') || base.calcId,
     cloudSavedAt: typeof s.cloudSavedAt === 'string' ? s.cloudSavedAt : undefined,
     cloudSavedHash: typeof s.cloudSavedHash === 'string' ? s.cloudSavedHash : undefined,
+    basedOn:
+      s.basedOn && typeof s.basedOn === 'object' && normalizeCalcId(s.basedOn.id || '')
+        ? { id: normalizeCalcId(s.basedOn.id)!, savedAt: typeof s.basedOn.savedAt === 'string' ? s.basedOn.savedAt : undefined }
+        : undefined,
+  };
+}
+
+/**
+ * Cópia de um cálculo aberto pelo identificador: novo identificador, ainda não salva, com referência
+ * à origem. O original na nuvem não é alterado por nada que se faça na cópia.
+ */
+export function copyFromCloud(raw: unknown, sourceId: string): CalculationState {
+  const loaded = normalizeState(raw);
+  return {
+    ...loaded,
+    calcId: generateCalcId(),
+    basedOn: { id: sourceId, savedAt: loaded.cloudSavedAt },
+    cloudSavedAt: undefined,
+    cloudSavedHash: undefined,
   };
 }
 
 /** Mesmo conteúdo, novo identificador (cópia independente, ainda não salva na nuvem). */
 export function duplicateWithNewId(state: CalculationState): CalculationState {
-  return { ...state, calcId: generateCalcId(), cloudSavedAt: undefined, cloudSavedHash: undefined };
+  return {
+    ...state,
+    calcId: generateCalcId(),
+    basedOn: state.cloudSavedAt ? { id: state.calcId, savedAt: state.cloudSavedAt } : state.basedOn,
+    cloudSavedAt: undefined,
+    cloudSavedHash: undefined,
+  };
 }
 
 /** Cópia do estado sem dados identificadores, para exportar o .json a terceiros. */
@@ -289,6 +314,7 @@ export function stripIdentity(
   // Cópia depurada não leva o identificador, que abriria a versão integral salva na nuvem
   if (opts.responsible || opts.parties || opts.process) {
     next.calcId = '';
+    delete next.basedOn;
     delete next.cloudSavedAt;
     delete next.cloudSavedHash;
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculateSingleAmount, makeCalcContext, runCalculation } from './calculator';
 import { divisorToReal, currencyAt } from './currency';
-import { createInitialState } from './state';
+import { copyFromCloud, createInitialState, duplicateWithNewId, stripIdentity } from './state';
 import { blankPeriod } from './presets';
 import { parseDateToken, parseMoney } from '../utils/parse';
 import { extractFromLines, indexNumbersToRates } from './importers';
@@ -512,5 +512,38 @@ describe('destaque de honorários contratuais', () => {
     const res = runCalculation(st, db);
     expect(res.highlightResults[0].baseAmount).toBeCloseTo(800, 8);
     expect(res.highlightResults[0].amount).toBeCloseTo(240, 8);
+  });
+});
+
+describe('abertura por identificador gera cópia', () => {
+  const saved = {
+    ...createInitialState(),
+    calcId: 'ABCD-EFGH-JKMN-PQRS',
+    title: 'Original',
+    cloudSavedAt: '2026-12-01T10:00:00.000Z',
+    cloudSavedHash: 'x',
+  };
+
+  it('a cópia recebe novo identificador, aponta a origem e fica como não salva', () => {
+    const copy = copyFromCloud(JSON.parse(JSON.stringify(saved)), saved.calcId);
+    expect(copy.calcId).not.toBe(saved.calcId);
+    expect(copy.calcId).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    expect(copy.basedOn).toEqual({ id: saved.calcId, savedAt: saved.cloudSavedAt });
+    expect(copy.cloudSavedAt).toBeUndefined();
+    expect(copy.cloudSavedHash).toBeUndefined();
+    expect(copy.title).toBe('Original');
+  });
+
+  it('duplicar um cálculo salvo registra a origem; duplicar um não salvo mantém a origem anterior', () => {
+    const dup = duplicateWithNewId(saved);
+    expect(dup.basedOn?.id).toBe(saved.calcId);
+    const again = duplicateWithNewId(dup);
+    expect(again.basedOn?.id).toBe(saved.calcId);
+  });
+
+  it('a exportação anônima remove a referência à origem', () => {
+    const copy = copyFromCloud(saved, saved.calcId);
+    const stripped = stripIdentity(copy, { responsible: true, parties: false, process: false });
+    expect(stripped.basedOn).toBeUndefined();
   });
 });

@@ -150,11 +150,16 @@ async function currentSha(path: string, token: string): Promise<string | undefin
   return (await r.json()).sha;
 }
 
-/** Grava (ou regrava) o cálculo cifrado. O histórico de versões fica no próprio git. */
+/**
+ * Grava o cálculo cifrado. Versões salvas são imutáveis: se já houver arquivo com este identificador,
+ * a gravação é recusada (alterações posteriores recebem novo identificador).
+ */
 export async function saveToCloud(token: string, id: string, state: CalculationState): Promise<void> {
   const path = await cloudPath(id);
   const env = await encryptState(id, state);
-  const sha = await currentSha(path, token);
+  if (await currentSha(path, token)) {
+    throw new Error(`O cálculo ${id} já está salvo e não pode ser alterado; salve como nova versão.`);
+  }
   const r = await fetch(`${API}/contents/${path}`, {
     method: 'PUT',
     headers: {
@@ -166,7 +171,6 @@ export async function saveToCloud(token: string, id: string, state: CalculationS
       message: `Cálculo ${path.slice(CLOUD_REPO.dir.length + 1, CLOUD_REPO.dir.length + 9)}`,
       content: btoa(JSON.stringify(env)),
       branch: CLOUD_REPO.branch,
-      ...(sha ? { sha } : {}),
     }),
   });
   if (!r.ok) throw ghError(r.status, await r.text());

@@ -335,6 +335,8 @@ export interface CalculationState {
   feeHighlights: FeeHighlight[];
   /** Identificador para reabrir o cálculo (XXXX-XXXX-XXXX-XXXX); também é a chave da cópia cifrada */
   calcId: string;
+  /** Cálculo salvo do qual este foi copiado (abertura por identificador ou nova versão) */
+  basedOn?: { id: string; savedAt?: string };
   /** Último salvamento na nuvem (ISO) e impressão digital do conteúdo salvo */
   cloudSavedAt?: string;
   cloudSavedHash?: string;

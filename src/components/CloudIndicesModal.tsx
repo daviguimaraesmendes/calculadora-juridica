@@ -20,7 +20,7 @@ interface Props {
   onImportState: (next: CalculationState) => void;
   onClose: () => void;
   cloudStatus?: 'NEVER' | 'SAVED' | 'DIRTY';
-  onSaveCloud?: () => Promise<void>;
+  onSaveCloud?: () => Promise<string>;
   onOpenCloud?: (idOrLink: string) => Promise<void>;
   onDuplicate?: () => void;
   onDeleteCloud?: () => Promise<boolean>;
@@ -197,22 +197,38 @@ export const CloudIndicesModal: React.FC<Props> = ({
                       : 'Ainda não salvo na nuvem.'}
                 </span>
               </div>
+              {state.basedOn && (
+                <div className="field-hint" style={{ marginTop: 0, marginBottom: 8 }}>
+                  Elaborado a partir do cálculo <span className="calc-id-code">{state.basedOn.id}</span>
+                  {state.basedOn.savedAt ? ` (salvo em ${new Date(state.basedOn.savedAt).toLocaleString('pt-BR')})` : ''}.
+                </div>
+              )}
               <p className="field-hint" style={{ marginTop: 0, marginBottom: 12 }}>
                 Cada cálculo novo recebe um identificador. Salvo na nuvem, ele reabre o cálculo em qualquer
                 computador, por qualquer pessoa que o tenha (inclusive o juízo, pelo link impresso no
                 demonstrativo), sem login. A cópia fica cifrada no GitHub e só pode ser lida com o identificador.
+                Quem abre pelo identificador recebe uma cópia com identificador próprio: o cálculo salvo nunca é
+                alterado, e alterações posteriores ao salvamento geram nova versão, com novo identificador.
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={idBusy || !token || !onSaveCloud}
+                  disabled={idBusy || !token || !onSaveCloud || cloudStatus === 'SAVED'}
                   onClick={() => idAction(async () => {
-                    await onSaveCloud!();
-                    return 'Cálculo salvo na nuvem.';
+                    const prev = state.calcId;
+                    const id = await onSaveCloud!();
+                    return id !== prev
+                      ? `Nova versão salva com o identificador ${id}. A versão anterior (${prev}) permanece inalterada.`
+                      : 'Cálculo salvo na nuvem.';
                   })}
                 >
-                  <Cloud size={15} /> {cloudStatus === 'NEVER' ? 'Salvar na nuvem' : 'Salvar alterações na nuvem'}
+                  <Cloud size={15} />{' '}
+                  {cloudStatus === 'NEVER'
+                    ? 'Salvar na nuvem'
+                    : cloudStatus === 'DIRTY'
+                      ? 'Salvar nova versão (novo identificador)'
+                      : 'Salvo na nuvem'}
                 </button>
                 <button type="button" className="btn" disabled={cloudStatus === 'NEVER'} onClick={copyLink}>
                   <Copy size={14} /> Copiar link

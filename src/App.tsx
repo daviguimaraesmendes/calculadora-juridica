@@ -11,10 +11,11 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import type { CalculationState, IndicesDatabase } from './types/calculator';
-import { createInitialState, duplicateWithNewId, normalizeState } from './engine/state';
+import { copyFromCloud, createInitialState, duplicateWithNewId, normalizeState } from './engine/state';
 import {
   calcIdFromText,
   contentHash,
+  generateCalcId,
   deleteFromCloud,
   forgetRecent,
   loadFromCloud,
@@ -118,16 +119,32 @@ export default function App() {
       ? 'SAVED'
       : 'DIRTY';
 
-  const saveCloud = useCallback(async () => {
+  /**
+   * Salva na nuvem. Versões salvas não mudam: se este cálculo já foi salvo e foi alterado depois,
+   * a gravação sai com novo identificador, que aponta para o anterior como origem.
+   */
+  const saveCloud = useCallback(async (): Promise<string> => {
     const token = getSavedGitHubToken();
     if (!token) throw new Error('Configure o token do GitHub em "Salvar / Nuvem".');
-    const snap = stateRef.current;
+    const cur = stateRef.current;
+    if (cur.cloudSavedAt && contentHash(cur) === cur.cloudSavedHash) return cur.calcId;
+    const isNewVersion = !!cur.cloudSavedAt;
+    const snap: CalculationState = isNewVersion
+      ? { ...cur, calcId: generateCalcId(), basedOn: { id: cur.calcId, savedAt: cur.cloudSavedAt } }
+      : cur;
     const savedAt = new Date().toISOString();
     const { cloudSavedHash: _h, ...rest } = snap;
     await saveToCloud(token, snap.calcId, { ...rest, cloudSavedAt: savedAt, updatedAt: savedAt });
     const savedHash = contentHash(snap);
     rememberRecent(snap);
-    setState((s) => ({ ...s, cloudSavedAt: savedAt, cloudSavedHash: savedHash }));
+    setState((s) => ({
+      ...s,
+      calcId: snap.calcId,
+      basedOn: snap.basedOn,
+      cloudSavedAt: savedAt,
+      cloudSavedHash: savedHash,
+    }));
+    return snap.calcId;
   }, []);
 
   const openFromCloud = useCallback(async (input: string): Promise<boolean> => {
@@ -142,9 +159,10 @@ export default function App() {
       );
       if (!ok) return false;
     }
-    const loaded = reconcileRegimes({ ...normalizeState(raw), calcId: id });
-    setState({ ...loaded, cloudSavedHash: contentHash(loaded) });
-    rememberRecent(loaded);
+    // Abre sempre uma cópia: novo identificador, o original na nuvem fica intacto
+    const copy = reconcileRegimes(copyFromCloud(raw, id));
+    setState(copy);
+    rememberRecent({ ...copy, calcId: id });
     return true;
   }, []);
 
@@ -157,7 +175,11 @@ export default function App() {
       setCloudMsg('Abrindo o cálculo salvo na nuvem…');
       try {
         const ok = await openFromCloud(text);
-        setCloudMsg(ok ? `Cálculo ${calcIdFromText(text)} aberto.` : '');
+        setCloudMsg(
+          ok
+            ? `Aberta uma cópia do cálculo ${calcIdFromText(text)}, com novo identificador. O original permanece inalterado.`
+            : ''
+        );
         if (ok) setActiveTab('REPORT');
       } catch (e: any) {
         setCloudMsg(e.message || 'Falha ao abrir o cálculo.');
@@ -214,7 +236,7 @@ export default function App() {
                 cloudStatus === 'SAVED'
                   ? `Salvo na nuvem em ${new Date(state.cloudSavedAt!).toLocaleString('pt-BR')}`
                   : cloudStatus === 'DIRTY'
-                    ? 'Alterações ainda não salvas na nuvem'
+                    ? 'Alterado após o salvamento; ao salvar, gera nova versão com novo identificador'
                     : 'Ainda não salvo na nuvem'
               }
             >
@@ -431,7 +453,9 @@ export default function App() {
             const ok = await openFromCloud(text);
             if (ok) {
               setModalMode(null);
-              setCloudMsg(`Cálculo ${calcIdFromText(text)} aberto.`);
+              setCloudMsg(
+                `Aberta uma cópia do cálculo ${calcIdFromText(text)}, com novo identificador. O original permanece inalterado.`
+              );
             }
           }}
           onDuplicate={() => {
