@@ -421,3 +421,57 @@ describe('imputação com SELIC englobada', () => {
     expect(res.condenacaoLiquida).toBeCloseTo(5 * corr + 1000 * corr * (1 + 0.02), 6);
   });
 });
+
+describe('identificador do cálculo', async () => {
+  const { generateCalcId, normalizeCalcId, calcIdFromText, encryptState, decryptState, cloudPath, contentHash } = await import(
+    '../utils/cloudCalc'
+  );
+
+  it('gera 16 caracteres e normaliza digitação', () => {
+    const id = generateCalcId();
+    expect(id).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}$/);
+    expect(normalizeCalcId(id.toLowerCase().replace(/-/g, ' '))).toBe(id);
+    expect(normalizeCalcId('7kq2 m9xd 4tpa 3vrh')).toBe('7KQ2-M9XD-4TPA-3VRH');
+    expect(normalizeCalcId('OIL0-0000-0000-0000')).toBe('0110-0000-0000-0000');
+    expect(normalizeCalcId('curto')).toBeNull();
+    expect(calcIdFromText('https://x.github.io/calc/#c=7KQ2-M9XD-4TPA-3VRH')).toBe('7KQ2-M9XD-4TPA-3VRH');
+  });
+
+  it('cifra e decifra; identificador errado não abre', async () => {
+    const st = createInitialState();
+    const env = await encryptState(st.calcId, st);
+    expect(env.ct).not.toContain('Cível');
+    const back = (await decryptState(st.calcId, env)) as typeof st;
+    expect(back.title).toBe(st.title);
+    await expect(decryptState(generateCalcId(), env)).rejects.toThrow();
+    expect(await cloudPath(st.calcId)).toMatch(/^c\/[0-9a-f]{24}\.json$/);
+  });
+
+  it('impressão digital ignora metadados de salvamento', () => {
+    const st = createInitialState();
+    const h = contentHash(st);
+    expect(contentHash({ ...st, cloudSavedAt: 'x', cloudSavedHash: 'y', updatedAt: 'z' })).toBe(h);
+    expect(contentHash({ ...st, title: 'outro' })).not.toBe(h);
+  });
+});
+
+describe('abatimentos – regime com correção', () => {
+  it('atualiza o pagamento pelo mesmo regime e deduz do saldo', () => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.regimes = [regime({ periods: [{ ...blankPeriod('p', 'x'), correctionIndex: 'IPCA', interestType: 'FIXED_MONTHLY', fixedInterestRate: 1 }] })];
+    st.defaultRegimeId = 'r';
+    st.fees = [];
+    st.fines = [];
+    st.parcels = [
+      { id: 'd', description: 'débito', category: 'PRINCIPAL', date: '2024-01-10', amount: 1000, regimeId: 'r' },
+      { id: 'p', description: 'pagamento', category: 'ABATIMENTO', date: '2024-02-10', amount: 300, regimeId: 'r' },
+    ];
+    const res = runCalculation(st, db);
+    const debt = 1000 * 1.01 * 1.02 * 1.005 * 1.03;
+    const pay = 300 * 1.02 * 1.005 * 1.02;
+    expect(res.abatimentosUpdated).toBeCloseTo(pay, 6);
+    expect(res.condenacaoLiquida).toBeCloseTo(debt - pay, 6);
+    expect(res.grandTotalExecutado).toBeCloseTo(debt - pay, 6);
+  });
+});

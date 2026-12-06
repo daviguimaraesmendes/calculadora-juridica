@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, EyeOff, FileSpreadsheet, Printer, Settings2 } from 'lucide-react';
 import type {
   CalculationResult,
@@ -23,15 +23,20 @@ import {
   exportCSV,
   exportXLSX,
   periodRange,
+  printableCalcId,
   usedRegimes,
 } from '../engine/exporters';
 import { EXPORT_PRESETS } from '../engine/state';
+import { calcLink, contentHash } from '../utils/cloudCalc';
+import { getSavedGitHubToken } from '../utils/gistSync';
 
 interface Props {
   state: CalculationState;
   result: CalculationResult;
   db: IndicesDatabase | null;
   onExportOptionsChange: (next: ExportOptions) => void;
+  /** Salva a versão atual na nuvem (usado antes de exportar, para que o identificador corresponda) */
+  onSaveCloud: () => Promise<void>;
 }
 
 const OPTION_LABELS: Array<[keyof ExportOptions, string, string?]> = [
@@ -49,9 +54,10 @@ const OPTION_LABELS: Array<[keyof ExportOptions, string, string?]> = [
   ['showMonthlyAudit', 'Auditoria mês a mês de todas as parcelas'],
   ['showSourcesFooter', 'Rodapé com as fontes oficiais dos índices'],
   ['showGeneratedAt', 'Data de emissão do demonstrativo'],
+  ['showCalcId', 'Identificador e link para reabrir o cálculo (abre a versão integral salva)'],
 ];
 
-export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsChange }) => {
+export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsChange, onSaveCloud }) => {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [showOptions, setShowOptions] = useState(true);
   const [busy, setBusy] = useState('');
@@ -101,9 +107,26 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
     return { criteria, summary, parcels, finesFees };
   })();
 
+  // Estado mais recente (após o salvamento automático, o identificador já corresponde à versão salva)
+  const latest = useRef({ state, result });
+  latest.current = { state, result };
+  const cloudDirty = !!state.cloudSavedAt && contentHash(state) !== state.cloudSavedHash;
+  const shownId = printableCalcId(state);
+  const [cloudErr, setCloudErr] = useState('');
+
   const run = async (label: string, fn: () => void | Promise<void>) => {
     setBusy(label);
+    setCloudErr('');
     try {
+      // Com o identificador marcado, salva antes de exportar para que ele abra exatamente esta versão
+      if (opts.showCalcId && getSavedGitHubToken() && (!state.cloudSavedAt || cloudDirty)) {
+        try {
+          await onSaveCloud();
+          await new Promise((r) => setTimeout(r, 80));
+        } catch (e: any) {
+          setCloudErr(`Não foi possível salvar na nuvem (${e.message}); o identificador não sairá no arquivo.`);
+        }
+      }
       await fn();
     } finally {
       setBusy('');
@@ -121,18 +144,18 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn" onClick={() => run('csv', () => exportCSV(state, result, db))}>
+          <button type="button" className="btn" onClick={() => run('csv', () => exportCSV(latest.current.state, latest.current.result, db))}>
             <Download size={15} /> CSV
           </button>
           <button
             type="button"
             className="btn"
             disabled={busy === 'xlsx'}
-            onClick={() => run('xlsx', () => exportXLSX(state, result, db))}
+            onClick={() => run('xlsx', () => exportXLSX(latest.current.state, latest.current.result, db))}
           >
             <FileSpreadsheet size={15} /> Excel (.xlsx)
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => window.print()}>
+          <button type="button" className="btn btn-primary" disabled={busy === 'print'} onClick={() => run('print', () => window.print())}>
             <Printer size={15} /> Imprimir / Salvar PDF
           </button>
         </div>
@@ -192,10 +215,25 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
         )}
       </div>
 
+      {cloudErr && <div className="notice-box no-print">{cloudErr}</div>}
+      {opts.showCalcId && !shownId && (
+        <div className="field-hint no-print" style={{ marginBottom: 12 }}>
+          {state.cloudSavedAt
+            ? 'Há alterações posteriores ao último salvamento na nuvem: o identificador só sai no arquivo depois de salvar (o que é feito automaticamente ao exportar, se o token estiver configurado).'
+            : 'Cálculo ainda não salvo na nuvem: o identificador só sai no arquivo depois do primeiro salvamento (menu "Salvar / Nuvem").'}
+        </div>
+      )}
+
       {/* Cabeçalho do demonstrativo */}
       <div className="card-tint report-header">
         {opts.headerText && <div className="report-header-text">{opts.headerText}</div>}
         <div className="report-kicker">Demonstrativo Discriminado e Atualizado do Débito</div>
+        {shownId && (
+          <div className="report-calc-id">
+            <strong>Identificador do cálculo:</strong> <span className="calc-id-code">{shownId}</span>
+            <span className="report-calc-link"> · reabra em {calcLink(shownId)}</span>
+          </div>
+        )}
         {opts.showTitle && state.title && <h3 className="report-title">{state.title}</h3>}
         <div className="grid-3" style={{ fontSize: 12.5 }}>
           {opts.showProcessData && (

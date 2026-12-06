@@ -253,6 +253,8 @@ export interface ExportOptions {
   showMonthlyAudit: boolean;
   showSourcesFooter: boolean;
   showGeneratedAt: boolean;
+  /** Identificador do cálculo e link para reabri-lo (só sai se o cálculo estiver salvo na nuvem) */
+  showCalcId: boolean;
   /** Texto livre de cabeçalho (ex.: "Cálculo apresentado pela parte exequente") */
   headerText: string;
 }
@@ -301,6 +303,11 @@ export interface CalculationState {
   convertHistoricalCurrency: boolean;
   /** Método de dedução dos abatimentos / pagamentos parciais */
   paymentMethod: PaymentMethod;
+  /** Identificador para reabrir o cálculo (XXXX-XXXX-XXXX-XXXX); também é a chave da cópia cifrada */
+  calcId: string;
+  /** Último salvamento na nuvem (ISO) e impressão digital do conteúdo salvo */
+  cloudSavedAt?: string;
+  cloudSavedHash?: string;
 }
 
 export interface MonthDetail {

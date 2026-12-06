@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cloud,
   Database,
@@ -11,7 +11,17 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import type { CalculationState, IndicesDatabase } from './types/calculator';
-import { createInitialState, normalizeState } from './engine/state';
+import { createInitialState, duplicateWithNewId, normalizeState } from './engine/state';
+import {
+  calcIdFromText,
+  contentHash,
+  deleteFromCloud,
+  forgetRecent,
+  loadFromCloud,
+  rememberRecent,
+  saveToCloud,
+} from './utils/cloudCalc';
+import { getSavedGitHubToken } from './utils/gistSync';
 import { printTitle } from './engine/exporters';
 import { runCalculation } from './engine/calculator';
 import { formatBRL } from './utils/format';
@@ -96,6 +106,67 @@ export default function App() {
 
   const result = useMemo(() => runCalculation(state, db), [state, db]);
 
+  // ---- Identificador e nuvem -------------------------------------------------------------
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const [cloudMsg, setCloudMsg] = useState('');
+  const hash = useMemo(() => contentHash(state), [state]);
+  const cloudStatus: 'NEVER' | 'SAVED' | 'DIRTY' = !state.cloudSavedAt
+    ? 'NEVER'
+    : hash === state.cloudSavedHash
+      ? 'SAVED'
+      : 'DIRTY';
+
+  const saveCloud = useCallback(async () => {
+    const token = getSavedGitHubToken();
+    if (!token) throw new Error('Configure o token do GitHub em "Salvar / Nuvem".');
+    const snap = stateRef.current;
+    const savedAt = new Date().toISOString();
+    const { cloudSavedHash: _h, ...rest } = snap;
+    await saveToCloud(token, snap.calcId, { ...rest, cloudSavedAt: savedAt, updatedAt: savedAt });
+    const savedHash = contentHash(snap);
+    rememberRecent(snap);
+    setState((s) => ({ ...s, cloudSavedAt: savedAt, cloudSavedHash: savedHash }));
+  }, []);
+
+  const openFromCloud = useCallback(async (input: string): Promise<boolean> => {
+    const id = calcIdFromText(input);
+    if (!id) throw new Error('Identificador inválido: são 16 caracteres (ex.: 7KQ2-M9XD-4TPA-3VRH).');
+    const raw = await loadFromCloud(id, getSavedGitHubToken() || undefined);
+    const cur = stateRef.current;
+    const curDirty = !cur.cloudSavedAt || contentHash(cur) !== cur.cloudSavedHash;
+    if (cur.calcId !== id && cur.parcels.length > 0 && curDirty) {
+      const ok = window.confirm(
+        `Abrir o cálculo ${id}? O cálculo atual (${cur.calcId}) tem alterações não salvas na nuvem e será substituído neste navegador.`
+      );
+      if (!ok) return false;
+    }
+    const loaded = reconcileRegimes({ ...normalizeState(raw), calcId: id });
+    setState({ ...loaded, cloudSavedHash: contentHash(loaded) });
+    rememberRecent(loaded);
+    return true;
+  }, []);
+
+  // Link com identificador (…#c=XXXX-XXXX-XXXX-XXXX): abre o cálculo salvo
+  useEffect(() => {
+    const handle = async () => {
+      if (!/[#&]c=/.test(window.location.hash)) return;
+      const text = window.location.hash;
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      setCloudMsg('Abrindo o cálculo salvo na nuvem…');
+      try {
+        const ok = await openFromCloud(text);
+        setCloudMsg(ok ? `Cálculo ${calcIdFromText(text)} aberto.` : '');
+        if (ok) setActiveTab('REPORT');
+      } catch (e: any) {
+        setCloudMsg(e.message || 'Falha ao abrir o cálculo.');
+      }
+    };
+    handle();
+    window.addEventListener('hashchange', handle);
+    return () => window.removeEventListener('hashchange', handle);
+  }, [openFromCloud]);
+
   // Título da janela = nome sugerido do PDF e cabeçalho da impressão: nunca leva dados não autorizados
   useEffect(() => {
     const original = document.title;
@@ -114,7 +185,11 @@ export default function App() {
   }, [state]);
 
   const handleReset = () => {
-    if (window.confirm('Limpar o cálculo atual e iniciar uma nova conta em branco?')) {
+    const warn =
+      cloudStatus === 'SAVED'
+        ? `O cálculo atual continua disponível pelo identificador ${state.calcId}.`
+        : 'O cálculo atual não está salvo na nuvem e será perdido neste navegador.';
+    if (window.confirm(`Iniciar um novo cálculo em branco (com novo identificador)? ${warn}`)) {
       setState(createInitialState());
     }
   };
@@ -130,6 +205,21 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn btn-sm calc-id-chip"
+              onClick={() => setModalMode('CLOUD')}
+              title={
+                cloudStatus === 'SAVED'
+                  ? `Salvo na nuvem em ${new Date(state.cloudSavedAt!).toLocaleString('pt-BR')}`
+                  : cloudStatus === 'DIRTY'
+                    ? 'Alterações ainda não salvas na nuvem'
+                    : 'Ainda não salvo na nuvem'
+              }
+            >
+              <span className={`dot ${cloudStatus === 'SAVED' ? 'saved' : cloudStatus === 'DIRTY' ? 'dirty' : ''}`} />
+              <span className="calc-id-code">{state.calcId}</span>
+            </button>
             <button
               type="button"
               className="btn btn-sm"
@@ -239,6 +329,14 @@ export default function App() {
       {/* Conteúdo */}
       <main className="main-content">
         {dbError && <div className="notice-box no-print">{dbError}</div>}
+        {cloudMsg && (
+          <div className="notice-box no-print" style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+            <span>{cloudMsg}</span>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCloudMsg('')}>
+              Fechar
+            </button>
+          </div>
+        )}
 
         {activeTab === 'CASE' && (
           <CaseInfoTab
@@ -301,6 +399,7 @@ export default function App() {
             result={result}
             db={db}
             onExportOptionsChange={(exportOptions) => setState((s) => ({ ...s, exportOptions }))}
+            onSaveCloud={saveCloud}
           />
         )}
       </main>
@@ -313,6 +412,26 @@ export default function App() {
           onImportState={(next) => {
             setState(reconcileRegimes(next));
             setModalMode(null);
+          }}
+          cloudStatus={cloudStatus}
+          onSaveCloud={saveCloud}
+          onOpenCloud={async (text) => {
+            const ok = await openFromCloud(text);
+            if (ok) {
+              setModalMode(null);
+              setCloudMsg(`Cálculo ${calcIdFromText(text)} aberto.`);
+            }
+          }}
+          onDuplicate={() => {
+            setState((s) => duplicateWithNewId(s));
+          }}
+          onDeleteCloud={async () => {
+            const token = getSavedGitHubToken();
+            if (!token) throw new Error('Configure o token do GitHub.');
+            const removed = await deleteFromCloud(token, stateRef.current.calcId);
+            forgetRecent(stateRef.current.calcId);
+            setState((s) => ({ ...s, cloudSavedAt: undefined, cloudSavedHash: undefined }));
+            return removed;
           }}
           onClose={() => setModalMode(null)}
         />
