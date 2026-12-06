@@ -445,6 +445,10 @@ table.dm-table tr:hover td {
   background: rgba(6, 50, 38, 0.025);
 }
 
+:root[data-theme='dark'] table.dm-table tr:hover td {
+  background: rgba(217, 236, 217, 0.04);
+}
+
 .num {
   text-align: right !important;
   font-variant-numeric: tabular-nums;
@@ -496,7 +500,7 @@ table.dm-table tr:hover td {
   background: var(--dm-paper);
   border: 1px solid var(--dm-line);
   border-radius: 12px;
-  max-width: 760px;
+  max-width: 980px;
   width: 100%;
   max-height: 88vh;
   overflow-y: auto;
@@ -547,10 +551,131 @@ table.dm-table tr:hover td {
   display: none;
 }
 
+/* Demonstrativo */
+.report-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dm-accent);
+}
+
+.report-header-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dm-text-soft);
+  margin-bottom: 6px;
+}
+
+.report-title {
+  margin: 4px 0 10px;
+  font-size: 17px;
+  color: var(--dm-ink);
+}
+
+.report-footer {
+  margin: 4px 0 18px;
+  font-size: 11.5px;
+  color: var(--dm-text-soft);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.signature-block {
+  margin: 36px auto 10px;
+  max-width: 380px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.signature-line {
+  border-top: 1px solid var(--dm-text);
+  margin: 46px 0 8px;
+}
+
+.options-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px 18px;
+}
+
+.audit-wrap {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.print-only-row {
+  display: none;
+}
+
+.cell-input {
+  width: 64px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: right;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.cell-input:focus {
+  border-color: var(--dm-accent);
+  background: var(--dm-paper);
+  outline: none;
+}
+
+table.series-grid td,
+table.series-grid th {
+  padding: 4px 6px;
+}
+
+.pill-select {
+  border: 1px solid var(--dm-line);
+  background: var(--dm-paper-tint);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dm-ink);
+  max-width: 170px;
+}
+
+.pill-select.pill-negative {
+  color: #9e2a2b;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media print {
   @page {
     size: A4 portrait;
     margin: 14mm 12mm;
+  }
+
+  /* Impressão sempre no tema claro, qualquer que seja o tema da tela */
+  :root,
+  :root[data-theme='dark'] {
+    --dm-ink: #063226;
+    --dm-ink-soft: #0b4a37;
+    --dm-accent: #9f624e;
+    --dm-accent-strong: #83503f;
+    --dm-paper: #ffffff;
+    --dm-paper-tint: #f5f6f3;
+    --dm-text: #22271f;
+    --dm-text-soft: #55605a;
+    --dm-line: rgba(6, 50, 38, 0.16);
+    --dm-card: #ffffff;
   }
 
   body {
@@ -570,6 +695,10 @@ table.dm-table tr:hover td {
     display: block !important;
   }
 
+  .print-only-row {
+    display: table-row !important;
+  }
+
   .main-content {
     max-width: none;
     padding: 0;
@@ -578,16 +707,36 @@ table.dm-table tr:hover td {
   .card,
   .card-tint {
     box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  .avoid-break,
+  .signature-block {
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
+  .table-wrap,
+  .audit-wrap {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
   table.dm-table {
-    font-size: 9pt;
+    font-size: 8.5pt;
+  }
+
+  table.dm-table thead {
+    display: table-header-group;
+  }
+
+  table.dm-table tr {
+    break-inside: avoid;
   }
 
   table.dm-table th {
     background: #f5f6f3 !important;
+    white-space: normal;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }

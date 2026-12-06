@@ -1,27 +1,64 @@
-import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Printer } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Download, EyeOff, FileSpreadsheet, Printer, Settings2 } from 'lucide-react';
 import type {
   CalculationResult,
   CalculationState,
+  ExportOptions,
   IndicesDatabase,
 } from '../types/calculator';
 import {
-  downloadFile,
   formatBRL,
   formatDateBR,
   formatFactor,
   formatPercent,
   formatYMBR,
 } from '../utils/format';
+import { makeSeriesContext, seriesLabel } from '../engine/series';
+import {
+  CATEGORY_LABELS,
+  describeCorrection,
+  describeInterest,
+  describeRegimeRules,
+  exportCSV,
+  exportXLSX,
+  periodRange,
+  usedRegimes,
+} from '../engine/exporters';
+import { EXPORT_PRESETS } from '../engine/state';
 
 interface Props {
   state: CalculationState;
   result: CalculationResult;
   db: IndicesDatabase | null;
+  onExportOptionsChange: (next: ExportOptions) => void;
 }
 
-export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
+const OPTION_LABELS: Array<[keyof ExportOptions, string, string?]> = [
+  ['showResponsible', 'Identificação do responsável (nome e qualificação)'],
+  ['showResponsibleRegistration', 'Registro profissional (OAB, CRC...)', 'showResponsible'],
+  ['showResponsibleOrganization', 'Escritório / empresa / órgão', 'showResponsible'],
+  ['showResponsibleContact', 'E-mail e telefone do responsável', 'showResponsible'],
+  ['showSignatureBlock', 'Bloco de assinatura com local e data', 'showResponsible'],
+  ['showTitle', 'Título interno do cálculo'],
+  ['showProcessData', 'Número do processo, juízo e fase'],
+  ['showParties', 'Nomes das partes'],
+  ['showPartyDocuments', 'CPF / CNPJ das partes', 'showParties'],
+  ['showNotes', 'Observações metodológicas'],
+  ['showRegimeDetails', 'Critérios de correção e juros adotados'],
+  ['showMonthlyAudit', 'Auditoria mês a mês de todas as parcelas'],
+  ['showSourcesFooter', 'Rodapé com as fontes oficiais dos índices'],
+  ['showGeneratedAt', 'Data de emissão do demonstrativo'],
+];
+
+export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsChange }) => {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [showOptions, setShowOptions] = useState(true);
+  const [busy, setBusy] = useState('');
+  const opts = state.exportOptions;
+  const ctx = useMemo(() => makeSeriesContext(db, state.customSeries), [db, state.customSeries]);
+  const regimesUsed = useMemo(() => usedRegimes(state), [state]);
+  const ci = state.caseInfo;
+  const resp = state.responsible;
 
   const toggleExpand = (id: string) => {
     const next = new Set(expandedIds);
@@ -30,48 +67,35 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
     setExpandedIds(next);
   };
 
-  const exportCSV = () => {
-    const headers = [
-      'Data',
-      'Categoria',
-      'Descricao',
-      'Regime',
-      'Original',
-      'Fator',
-      'Corrigido',
-      'Juros_%',
-      'Juros_R$',
-      'Subtotal',
-    ];
-    const rows = result.parcelResults.map((pr) => [
-      formatDateBR(pr.parcel.date),
-      pr.parcel.category,
-      `"${(pr.parcel.description || '').replace(/"/g, '""')}"`,
-      `"${pr.regimeName.replace(/"/g, '""')}"`,
-      pr.originalAmount.toFixed(2).replace('.', ','),
-      pr.correctionFactor.toFixed(6).replace('.', ','),
-      pr.correctedAmount.toFixed(2).replace('.', ','),
-      pr.totalInterestRatePercent.toFixed(4).replace('.', ','),
-      (pr.interestAmount + pr.compensatoryAmount).toFixed(2).replace('.', ','),
-      pr.signedSubtotal.toFixed(2).replace('.', ','),
-    ]);
+  const setOpt = (key: keyof ExportOptions, value: boolean | string) =>
+    onExportOptionsChange({ ...opts, [key]: value });
 
-    rows.push([]);
-    rows.push(['RESUMO', '', '', '', '', '', '', '', '', '']);
-    rows.push(['Principal atualizado', '', '', '', '', '', '', '', '', result.principalTotal.toFixed(2).replace('.', ',')]);
-    rows.push(['Ressarcimentos / Custas', '', '', '', '', '', '', '', '', result.custasTotal.toFixed(2).replace('.', ',')]);
-    rows.push(['Abatimentos atualizados', '', '', '', '', '', '', '', '', (-result.abatimentosUpdated).toFixed(2).replace('.', ',')]);
-    rows.push(['Multas processuais', '', '', '', '', '', '', '', '', result.totalFines.toFixed(2).replace('.', ',')]);
-    rows.push(['Honorarios (a cargo do Executado)', '', '', '', '', '', '', '', '', result.totalFeesExecutado.toFixed(2).replace('.', ',')]);
-    rows.push(['TOTAL GERAL EXECUTADO', '', '', '', '', '', '', '', '', result.grandTotalExecutado.toFixed(2).replace('.', ',')]);
+  const parties = (role: 'EXEQUENTE' | 'EXECUTADO') =>
+    ci.parties
+      .filter((p) => p.role === role && p.name)
+      .map((p) => `${p.name}${opts.showPartyDocuments && p.document ? ` (${p.document})` : ''}`)
+      .join('; ');
 
-    const csv = '\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
-    const slug = (state.caseInfo.processNumber || 'calculo-juridico').replace(/[^0-9a-zA-Z_-]/g, '');
-    downloadFile(`memoria-calculo-${slug}.csv`, csv, 'text/csv;charset=utf-8;');
+  const marcos = [
+    ci.filingDate && `Ajuizamento: ${formatDateBR(ci.filingDate)}`,
+    ci.citationDate && `Citação: ${formatDateBR(ci.citationDate)}`,
+    ci.judgmentDate && `Sentença: ${formatDateBR(ci.judgmentDate)}`,
+    ci.finalityDate && `Trânsito: ${formatDateBR(ci.finalityDate)}`,
+  ].filter(Boolean);
+
+  const showResp = opts.showResponsible && !!resp.name;
+  const hasOldCurrency = result.parcelResults.some((p) => p.originalCurrency !== 'R$');
+  const missingEntries = Object.entries(result.missingIndices);
+  const today = new Date().toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' });
+
+  const run = async (label: string, fn: () => void | Promise<void>) => {
+    setBusy(label);
+    try {
+      await fn();
+    } finally {
+      setBusy('');
+    }
   };
-
-  const exequentes = state.caseInfo.parties.filter((p) => p.role === 'EXEQUENTE');
-  const executados = state.caseInfo.parties.filter((p) => p.role === 'EXECUTADO');
 
   return (
     <div>
@@ -79,13 +103,21 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
         <div>
           <h2 className="section-title">Demonstrativo / Memória de Cálculo</h2>
           <p className="section-subtitle">
-            Pronto para impressão em PDF (juntada no PJe/eproc) ou exportação em CSV/Excel. Clique em
-            qualquer parcela para auditar o detalhamento mês a mês.
+            O arquivo baixado contém apenas o que estiver marcado em “Opções de exportação”. Clique
+            em uma parcela para ver a auditoria mês a mês.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" className="btn" onClick={exportCSV}>
-            <Download size={15} /> Exportar CSV (Excel)
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn" onClick={() => run('csv', () => exportCSV(state, result, db))}>
+            <Download size={15} /> CSV
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy === 'xlsx'}
+            onClick={() => run('xlsx', () => exportXLSX(state, result, db))}
+          >
+            <FileSpreadsheet size={15} /> Excel (.xlsx)
           </button>
           <button type="button" className="btn btn-primary" onClick={() => window.print()}>
             <Printer size={15} /> Imprimir / Salvar PDF
@@ -93,57 +125,102 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
         </div>
       </div>
 
-      {/* Cabeçalho formal do demonstrativo */}
-      <div className="card-tint">
-        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--dm-accent)' }}>
-          Demonstrativo Discriminado e Atualizado do Débito
+      {/* Opções de exportação */}
+      <div className="card no-print export-options">
+        <div className="card-title" style={{ cursor: 'pointer' }} onClick={() => setShowOptions(!showOptions)}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Settings2 size={16} /> Opções de exportação – o que sai no PDF / Excel / CSV
+          </span>
+          {showOptions ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
         </div>
-        <h3 style={{ margin: '4px 0 10px', fontSize: 17, color: 'var(--dm-ink)' }}>
-          {state.title || state.caseInfo.phase || 'Memória de Cálculo'}
-        </h3>
+        {showOptions && (
+          <>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+              <button type="button" className="btn btn-sm" onClick={() => onExportOptionsChange({ ...EXPORT_PRESETS.COMPLETO, headerText: opts.headerText })}>
+                Completo
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => onExportOptionsChange({ ...EXPORT_PRESETS.SEM_RESPONSAVEL, headerText: opts.headerText })}>
+                <EyeOff size={13} /> Sem dados do responsável
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => onExportOptionsChange({ ...EXPORT_PRESETS.ANONIMO, headerText: '' })}>
+                <EyeOff size={13} /> Anônimo (só números e critérios)
+              </button>
+            </div>
+            <div className="options-grid">
+              {OPTION_LABELS.map(([key, label, parent]) => {
+                const disabled = parent ? !opts[parent as keyof ExportOptions] : false;
+                return (
+                  <label key={key} className="checkbox-row" style={{ opacity: disabled ? 0.45 : 1, paddingLeft: parent ? 18 : 0 }}>
+                    <input
+                      type="checkbox"
+                      disabled={disabled}
+                      checked={!!opts[key] && !disabled}
+                      onChange={(e) => setOpt(key, e.target.checked)}
+                    />
+                    <span>{label}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>Texto livre no topo do demonstrativo (opcional)</label>
+              <input
+                value={opts.headerText}
+                onChange={(e) => setOpt('headerText', e.target.value)}
+                placeholder="Ex.: Cálculo apresentado pela parte exequente"
+              />
+            </div>
+            {opts.showResponsible && !resp.name && (
+              <div className="field-hint" style={{ marginTop: 8 }}>
+                Nenhum responsável cadastrado (aba 1): nada será impresso nesse campo.
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Cabeçalho do demonstrativo */}
+      <div className="card-tint report-header">
+        {opts.headerText && <div className="report-header-text">{opts.headerText}</div>}
+        <div className="report-kicker">Demonstrativo Discriminado e Atualizado do Débito</div>
+        {opts.showTitle && state.title && <h3 className="report-title">{state.title}</h3>}
         <div className="grid-3" style={{ fontSize: 12.5 }}>
-          <div>
-            <strong>Processo:</strong> {state.caseInfo.processNumber || 'Não informado'}
-          </div>
-          <div>
-            <strong>Juízo:</strong> {state.caseInfo.court || 'Não informado'}
-          </div>
-          <div>
-            <strong>Data-base da atualização:</strong> {formatDateBR(state.caseInfo.baseDate)}
-          </div>
-          <div>
-            <strong>Exequente(s):</strong>{' '}
-            {exequentes.length > 0
-              ? exequentes.map((p) => `${p.name}${p.document ? ` (${p.document})` : ''}`).join('; ')
-              : '–'}
-          </div>
-          <div>
-            <strong>Executado(s):</strong>{' '}
-            {executados.length > 0
-              ? executados.map((p) => `${p.name}${p.document ? ` (${p.document})` : ''}`).join('; ')
-              : '–'}
-          </div>
-          <div>
-            <strong>Marcos:</strong>{' '}
-            {[
-              state.caseInfo.filingDate && `Ajuiz.: ${formatDateBR(state.caseInfo.filingDate)}`,
-              state.caseInfo.citationDate && `Cit.: ${formatDateBR(state.caseInfo.citationDate)}`,
-              state.caseInfo.judgmentDate && `Sent.: ${formatDateBR(state.caseInfo.judgmentDate)}`,
-            ]
-              .filter(Boolean)
-              .join(' · ') || '–'}
-          </div>
+          {opts.showProcessData && (
+            <>
+              <div><strong>Processo:</strong> {ci.processNumber || 'Não informado'}</div>
+              <div><strong>Juízo:</strong> {ci.court || 'Não informado'}</div>
+              <div><strong>Fase:</strong> {ci.phase || '–'}</div>
+            </>
+          )}
+          {opts.showParties && (
+            <>
+              <div><strong>Exequente(s):</strong> {parties('EXEQUENTE') || '–'}</div>
+              <div><strong>Executado(s):</strong> {parties('EXECUTADO') || '–'}</div>
+            </>
+          )}
+          <div><strong>Data-base da atualização:</strong> {formatDateBR(ci.baseDate)}</div>
+          {marcos.length > 0 && (
+            <div style={{ gridColumn: '1 / -1' }}><strong>Marcos:</strong> {marcos.join(' · ')}</div>
+          )}
+          {showResp && !opts.showSignatureBlock && (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <strong>Responsável pelo cálculo:</strong>{' '}
+              {[resp.name, resp.qualification, opts.showResponsibleRegistration && resp.registration, opts.showResponsibleOrganization && resp.organization]
+                .filter(Boolean)
+                .join(' – ')}
+            </div>
+          )}
         </div>
-        {state.caseInfo.notes && (
+        {opts.showNotes && ci.notes && (
           <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--dm-line)', fontSize: 12.5 }}>
-            <strong>Notas metodológicas:</strong> {state.caseInfo.notes}
+            <strong>Notas metodológicas:</strong> {ci.notes}
           </div>
         )}
       </div>
 
       {result.warnings.length > 0 && (
         <div className="notice-box no-print">
-          <strong>Avisos de competência:</strong>
+          <strong>Avisos:</strong>
           <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
             {result.warnings.map((w, i) => (
               <li key={i}>{w}</li>
@@ -152,7 +229,7 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
         </div>
       )}
 
-      {/* Quadro analítico de parcelas */}
+      {/* Quadro analítico */}
       <div className="card">
         <div className="card-title">1. Quadro Analítico de Parcelas e Ressarcimentos</div>
         {result.parcelResults.length === 0 ? (
@@ -178,26 +255,17 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
                 {result.parcelResults.map((pr) => {
                   const isExp = expandedIds.has(pr.parcel.id);
                   const isAbat = pr.parcel.category === 'ABATIMENTO';
+                  const showAudit = (isExp || opts.showMonthlyAudit) && pr.months.length > 0;
                   return (
                     <React.Fragment key={pr.parcel.id}>
-                      <tr
-                        onClick={() => toggleExpand(pr.parcel.id)}
-                        style={{ cursor: 'pointer' }}
-                      >
-                        <td className="no-print">
-                          {isExp ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                        </td>
+                      <tr onClick={() => toggleExpand(pr.parcel.id)} style={{ cursor: 'pointer' }} className="avoid-break">
+                        <td className="no-print">{isExp ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</td>
                         <td>{formatDateBR(pr.parcel.date)}</td>
                         <td>
                           <strong>{pr.parcel.description}</strong>
-                          {pr.parcel.category === 'CUSTAS_RESSARCIMENTO' && (
-                            <span className="pill" style={{ marginLeft: 6 }}>
-                              Custas
-                            </span>
-                          )}
-                          {isAbat && (
-                            <span className="pill pill-negative" style={{ marginLeft: 6 }}>
-                              Abatimento
+                          {pr.parcel.category !== 'PRINCIPAL' && (
+                            <span className={`pill ${isAbat ? 'pill-negative' : ''}`} style={{ marginLeft: 6 }}>
+                              {CATEGORY_LABELS[pr.parcel.category]}
                             </span>
                           )}
                         </td>
@@ -206,25 +274,31 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
                           <br />
                           Juros desde: {formatDateBR(pr.effectiveInterestStart)}
                         </td>
-                        <td className="num">{formatBRL(pr.originalAmount)}</td>
+                        <td className="num">
+                          {pr.originalCurrency !== 'R$' ? (
+                            <>
+                              {pr.originalCurrency} {pr.originalAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              <div className="field-hint">= {formatBRL(pr.amountInReais)}</div>
+                            </>
+                          ) : (
+                            formatBRL(pr.originalAmount)
+                          )}
+                        </td>
                         <td className="num">{formatFactor(pr.correctionFactor)}</td>
                         <td className="num">{formatBRL(pr.correctedAmount)}</td>
                         <td className="num">{formatPercent(pr.totalInterestRatePercent, 2)}</td>
-                        <td className="num">
-                          {formatBRL(pr.interestAmount + pr.compensatoryAmount)}
-                        </td>
+                        <td className="num">{formatBRL(pr.interestAmount + pr.compensatoryAmount)}</td>
                         <td className={`num ${isAbat ? '' : 'money'}`}>
                           {isAbat ? `− ${formatBRL(pr.subtotal)}` : formatBRL(pr.subtotal)}
                         </td>
                       </tr>
-
-                      {isExp && pr.months.length > 0 && (
-                        <tr>
+                      {showAudit && (
+                        <tr className={isExp ? '' : 'print-only-row'}>
                           <td colSpan={10} style={{ background: 'var(--dm-paper-tint)', padding: 14 }}>
                             <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: 'var(--dm-ink)' }}>
-                              Auditoria mês a mês ({pr.months.length} competências)
+                              Auditoria mês a mês – {pr.parcel.description} ({pr.months.length} competências)
                             </div>
-                            <div className="table-wrap" style={{ maxHeight: 280, overflowY: 'auto' }}>
+                            <div className="table-wrap audit-wrap">
                               <table className="dm-table" style={{ fontSize: 11.5 }}>
                                 <thead>
                                   <tr>
@@ -242,19 +316,20 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
                                 <tbody>
                                   {pr.months.map((m) => (
                                     <tr key={m.month}>
-                                      <td>{formatYMBR(m.month)}</td>
+                                      <td>
+                                        {formatYMBR(m.month)}
+                                        {m.weight < 0.9999 && <span className="field-hint"> ({(m.weight * 100).toFixed(1)}%)</span>}
+                                      </td>
                                       <td>{m.periodLabel}</td>
                                       <td>
-                                        {m.correctionIndex}
+                                        {seriesLabel(m.correctionIndex, ctx)}
                                         {m.missingIndexWarning && ' *'}
                                       </td>
                                       <td className="num">{formatPercent(m.correctionRate, 4)}</td>
                                       <td className="num">{formatFactor(m.correctionFactor)}</td>
                                       <td className="num">{formatBRL(m.correctedBalance)}</td>
-                                      <td>{m.interestType}</td>
-                                      <td className="num">
-                                        {formatPercent(m.interestRate + m.compensatoryRate, 4)}
-                                      </td>
+                                      <td>{m.interestType === 'NONE' ? '–' : seriesLabel(m.interestType, ctx)}</td>
+                                      <td className="num">{formatPercent(m.interestRate + m.compensatoryRate, 4)}</td>
                                       <td className="num">{formatBRL(m.interestAccruedMonth)}</td>
                                     </tr>
                                   ))}
@@ -271,12 +346,17 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
             </table>
           </div>
         )}
+        {hasOldCurrency && (
+          <p className="field-hint">
+            Valores anteriores a 01/07/1994 convertidos para Real pelas paridades oficiais (Cr$, Cz$,
+            NCz$, CR$ → R$).
+          </p>
+        )}
       </div>
 
-      {/* Multas e Honorários */}
       {(result.finesResults.length > 0 || result.feesResults.length > 0) && (
         <div className="card">
-          <div className="card-title">2. Multas Processuais e Honorários Advocatícios</div>
+          <div className="card-title">2. Multas e Honorários Advocatícios</div>
           <div className="table-wrap">
             <table className="dm-table">
               <thead>
@@ -290,9 +370,7 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
               <tbody>
                 {result.finesResults.map((fr) => (
                   <tr key={fr.fine.id}>
-                    <td>
-                      <strong>{fr.fine.name}</strong>
-                    </td>
+                    <td><strong>{fr.fine.name}</strong></td>
                     <td>{fr.detail}</td>
                     <td className="num">{formatBRL(fr.baseAmount)}</td>
                     <td className="num money">{formatBRL(fr.amount)}</td>
@@ -301,9 +379,7 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
                 {result.feesResults.map((fr) => (
                   <React.Fragment key={fr.fee.id}>
                     <tr>
-                      <td>
-                        <strong>{fr.fee.name}</strong>
-                      </td>
+                      <td><strong>{fr.fee.name}</strong></td>
                       <td>{fr.detail}</td>
                       <td className="num">{formatBRL(fr.baseAmount)}</td>
                       <td className="num money">{formatBRL(fr.totalAmount)}</td>
@@ -312,15 +388,11 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
                       fr.splits.map((sp) => (
                         <tr key={sp.split.id} style={{ background: 'var(--dm-paper-tint)' }}>
                           <td style={{ paddingLeft: 28, fontSize: 12 }}>
-                            ↳ Rateio: {sp.split.partyName} ({sp.split.role})
+                            ↳ {sp.split.partyName} ({sp.split.role === 'EXEQUENTE' ? 'a cargo do exequente' : sp.split.role === 'TERCEIRO' ? 'terceiro' : 'a cargo do executado'})
                           </td>
-                          <td style={{ fontSize: 12 }}>
-                            Cota de {sp.split.sharePercent}% (sem compensação – art. 85, § 14, CPC)
-                          </td>
+                          <td style={{ fontSize: 12 }}>Cota de {sp.split.sharePercent}% (sem compensação – art. 85, § 14, CPC)</td>
                           <td></td>
-                          <td className="num" style={{ fontWeight: 600 }}>
-                            {formatBRL(sp.amount)}
-                          </td>
+                          <td className="num" style={{ fontWeight: 600 }}>{formatBRL(sp.amount)}</td>
                         </tr>
                       ))}
                   </React.Fragment>
@@ -331,95 +403,130 @@ export const ReportTab: React.FC<Props> = ({ state, result, db }) => {
         </div>
       )}
 
-      {/* Resumo consolidado */}
       <div className="card">
         <div className="card-title">3. Resumo Consolidado da Conta</div>
         <div className="table-wrap">
           <table className="dm-table">
             <tbody>
-              <tr>
-                <td>Principal – valor histórico</td>
-                <td className="num">{formatBRL(result.principalOriginal)}</td>
-              </tr>
-              <tr>
-                <td>Principal – corrigido monetariamente</td>
-                <td className="num">{formatBRL(result.principalCorrected)}</td>
-              </tr>
-              <tr>
-                <td>Juros moratórios / compensatórios sobre o principal</td>
-                <td className="num">{formatBRL(result.principalInterest)}</td>
-              </tr>
+              <tr><td>Principal – valor histórico (em R$)</td><td className="num">{formatBRL(result.principalOriginal)}</td></tr>
+              <tr><td>Principal – corrigido monetariamente</td><td className="num">{formatBRL(result.principalCorrected)}</td></tr>
+              <tr><td>Juros moratórios / compensatórios sobre o principal</td><td className="num">{formatBRL(result.principalInterest)}</td></tr>
               {result.custasTotal > 0 && (
-                <tr>
-                  <td>Ressarcimentos / Custas processuais atualizadas</td>
-                  <td className="num">{formatBRL(result.custasTotal)}</td>
-                </tr>
+                <tr><td>Ressarcimentos / Custas processuais atualizadas</td><td className="num">{formatBRL(result.custasTotal)}</td></tr>
               )}
               {result.abatimentosUpdated > 0 && (
-                <tr>
-                  <td>(−) Abatimentos / Pagamentos parciais atualizados</td>
-                  <td className="num">− {formatBRL(result.abatimentosUpdated)}</td>
-                </tr>
+                <tr><td>(−) Abatimentos / Pagamentos parciais atualizados</td><td className="num">− {formatBRL(result.abatimentosUpdated)}</td></tr>
               )}
               <tr>
-                <td>
-                  <strong>Subtotal líquido da condenação</strong>
-                </td>
-                <td className="num">
-                  <strong>{formatBRL(result.condenacaoLiquida)}</strong>
-                </td>
+                <td><strong>Subtotal líquido da condenação</strong></td>
+                <td className="num"><strong>{formatBRL(result.condenacaoLiquida)}</strong></td>
               </tr>
               {result.totalFines > 0 && (
-                <tr>
-                  <td>(+) Multas processuais / contratuais</td>
-                  <td className="num">{formatBRL(result.totalFines)}</td>
-                </tr>
+                <tr><td>(+) Multas processuais / contratuais</td><td className="num">{formatBRL(result.totalFines)}</td></tr>
               )}
               {result.totalFeesExecutado > 0 && (
-                <tr>
-                  <td>(+) Honorários advocatícios a cargo do Executado</td>
-                  <td className="num">{formatBRL(result.totalFeesExecutado)}</td>
-                </tr>
+                <tr><td>(+) Honorários advocatícios a cargo do executado</td><td className="num">{formatBRL(result.totalFeesExecutado)}</td></tr>
               )}
               <tr style={{ background: 'var(--dm-paper-tint)' }}>
-                <td style={{ fontSize: 15, fontWeight: 700, color: 'var(--dm-ink)' }}>
-                  TOTAL GERAL DO DÉBITO (A CARGO DO EXECUTADO)
-                </td>
-                <td className="num money" style={{ fontSize: 16 }}>
-                  {formatBRL(result.grandTotalExecutado)}
-                </td>
+                <td style={{ fontSize: 15, fontWeight: 700, color: 'var(--dm-ink)' }}>TOTAL GERAL DO DÉBITO</td>
+                <td className="num money" style={{ fontSize: 16 }}>{formatBRL(result.grandTotalExecutado)}</td>
               </tr>
               {result.totalFeesExequente > 0 && (
                 <tr>
-                  <td>
-                    Honorários advocatícios a cargo do Exequente (sucumbência recíproca – vedada
-                    compensação, art. 85, § 14, CPC)
-                  </td>
+                  <td>Honorários a cargo do exequente (sucumbência recíproca – vedada compensação, art. 85, § 14, CPC)</td>
                   <td className="num money">{formatBRL(result.totalFeesExequente)}</td>
+                </tr>
+              )}
+              {result.saldoBruto < -0.005 && (
+                <tr>
+                  <td>Saldo credor em favor do executado (abatimentos superiores ao débito)</td>
+                  <td className="num">{formatBRL(-result.saldoBruto)}</td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
-
-        <div
-          style={{
-            marginTop: 14,
-            fontSize: 11.5,
-            color: 'var(--dm-text-soft)',
-            display: 'flex',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 8,
-          }}
-        >
-          <span>
-            Fontes oficiais: Banco Central do Brasil (SGS) e IBGE (SIDRA). Base sincronizada em{' '}
-            {db?.updatedAt ? new Date(db.updatedAt).toLocaleString('pt-BR') : '–'}.
-          </span>
-          <span>Davi Guimarães Mendes – OAB/CE 35.999</span>
-        </div>
       </div>
+
+      {opts.showRegimeDetails && regimesUsed.length > 0 && (
+        <div className="card">
+          <div className="card-title">4. Critérios de Atualização Adotados</div>
+          {regimesUsed.map((reg) => (
+            <div key={reg.id} style={{ marginBottom: 12 }} className="avoid-break">
+              <div style={{ fontWeight: 700, color: 'var(--dm-ink)', fontSize: 13 }}>{reg.name}</div>
+              <div className="field-hint" style={{ marginBottom: 6 }}>
+                {describeRegimeRules(reg)}
+                {reg.description ? ` · ${reg.description}` : ''}
+              </div>
+              <table className="dm-table" style={{ fontSize: 12 }}>
+                <thead>
+                  <tr>
+                    <th>Faixa</th>
+                    <th>Período</th>
+                    <th>Correção monetária</th>
+                    <th>Juros</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reg.periods.map((p, i) => (
+                    <tr key={p.id}>
+                      <td>{p.label || `Faixa ${i + 1}`}</td>
+                      <td>{periodRange(p)}</td>
+                      <td>{describeCorrection(p, ctx)}</td>
+                      <td>{describeInterest(p, ctx)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+          {state.customSeries.length > 0 && (
+            <div className="field-hint">
+              Séries personalizadas:{' '}
+              {state.customSeries.map((s) => `${s.name}${s.description ? ` (${s.description})` : ''}`).join('; ')}.
+            </div>
+          )}
+        </div>
+      )}
+
+      {missingEntries.length > 0 && (
+        <div className="card">
+          <div className="card-title">Observação sobre índices</div>
+          <p style={{ fontSize: 12, margin: 0 }}>
+            Competências sem índice publicado até a emissão foram consideradas com variação de 0%:{' '}
+            {missingEntries
+              .map(([label, months]) => `${label} (${months.slice(0, 6).map(formatYMBR).join(', ')}${months.length > 6 ? ` e mais ${months.length - 6}` : ''})`)
+              .join('; ')}
+            .
+          </p>
+        </div>
+      )}
+
+      {(opts.showSourcesFooter || opts.showGeneratedAt) && (
+        <div className="report-footer">
+          {opts.showSourcesFooter && (
+            <span>
+              Fontes oficiais: Banco Central do Brasil (SGS) e IBGE. Base de índices sincronizada em{' '}
+              {db?.updatedAt ? new Date(db.updatedAt).toLocaleDateString('pt-BR') : '–'}.
+            </span>
+          )}
+          {opts.showGeneratedAt && <span>Emitido em {new Date().toLocaleDateString('pt-BR')}.</span>}
+        </div>
+      )}
+
+      {showResp && opts.showSignatureBlock && (
+        <div className="signature-block avoid-break">
+          <div>{[resp.city, today].filter(Boolean).join(', ')}.</div>
+          <div className="signature-line" />
+          <div><strong>{resp.name}</strong></div>
+          {resp.qualification && <div>{resp.qualification}</div>}
+          {opts.showResponsibleRegistration && resp.registration && <div>{resp.registration}</div>}
+          {opts.showResponsibleOrganization && resp.organization && <div>{resp.organization}</div>}
+          {opts.showResponsibleContact && (resp.email || resp.phone) && (
+            <div>{[resp.email, resp.phone].filter(Boolean).join(' · ')}</div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

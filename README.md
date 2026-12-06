@@ -1,6 +1,6 @@
 # Calculadora Jurídica – Atualização de Créditos
 
-Aplicação web estática hospedada no GitHub Pages para atualização monetária, juros, multas processuais e honorários advocatícios, com atualização diária automática dos índices oficiais do Banco Central do Brasil (SGS) e do IBGE (Agregados/SIDRA).
+Aplicação web estática hospedada no GitHub Pages para atualização monetária, juros, multas processuais e honorários advocatícios, com atualização diária automática dos índices oficiais do Banco Central do Brasil (SGS) e do IBGE.
 
 ## Acesso em produção
 
@@ -8,31 +8,46 @@ Aplicação web estática hospedada no GitHub Pages para atualização monetári
 
 ## Funcionalidades
 
-- **Identificação do processo e partes**: número CNJ, juízo, fase, múltiplos exequentes/executados, marcos temporais (ajuizamento, citação, sentença, trânsito em julgado) e notas metodológicas.
-- **Regimes de correção e juros com faixas temporais**: múltiplos regimes simultâneos atribuíveis por parcela e cumulação sequencial de índices/juros por mudança legislativa (ex.: transição da Lei nº 14.905/2024 – INPC/IPCA-E + 1% a.m. → IPCA + Taxa Legal BCB 29543; EC nº 113/2021 – IPCA-E + Poupança → SELIC).
-- **Inclusão de parcelas**: lançamento individual, gerador em lote de séries periódicas (mensal/bimestral/trimestral/semestral/anual, com opção de 13º e reajuste anual), colagem direta de planilhas Excel/CSV, ressarcimentos/custas e abatimentos/pagamentos parciais atualizados.
-- **Multas processuais e honorários**: presets do CPC (art. 523, § 1º; art. 81; art. 774; astreintes; contratual) e múltiplas verbas honorárias (percentual sobre bases distintas ou valor certo atualizável), com rateio entre partes e sucumbência recíproca sem compensação (art. 85, § 14, CPC).
-- **Demonstrativo e auditoria**: memória de cálculo pronta para PDF/impressão (PJe/eproc), auditoria expansível mês a mês por parcela e exportação em CSV/Excel.
-- **Portabilidade**: exportação/importação em `.json` e sincronização opcional na nuvem via GitHub Gist privado (nenhum dado de processo é gravado neste repositório público).
+- **Identificação do processo, partes e responsável pelo cálculo**: número CNJ, juízo, fase, múltiplos exequentes/executados, marcos temporais e responsável técnico (nome, qualificação, registro, organização, contato), com perfil reutilizável salvo apenas no navegador.
+- **Regimes de correção e juros totalmente configuráveis**: presets prontos (Tema 1368 STJ, transição da Lei nº 14.905/2024, EC nº 113/2021, SELIC pura, IGP-M + 1% a.m., correção pura) e montagem livre de faixas temporais com qualquer índice oficial, taxa fixa (mensal ou anual) ou série personalizada, como correção ou como juros; percentual da série de juros; juros simples ou compostos; compensatórios; SELIC com acumulação simples ou composta, incidência sobre o principal ou sobre o valor consolidado e correção diversa antes do termo inicial dos juros; mês cheio (com escolha de aplicar o índice do mês inicial e do mês final) ou pro rata die.
+- **Séries personalizadas**: criação de índices próprios do caso (tabela do tribunal, índice contratual, taxa pactuada variável), edição mês a mês, colagem, taxa constante em intervalo, cópia editável de série oficial e importação de planilha/PDF (variação mensal ou número-índice).
+- **Inclusão de parcelas**: lançamento individual, séries periódicas em lote, colagem de planilha e **importação de arquivos Excel (.xlsx/.xls/.ods/.csv) e PDF de cálculo** (PJe-Calc, contadorias, parte contrária) com detecção automática de colunas e prévia editável.
+- **Valores anteriores ao Real**: conversão automática da moeda da época (Cr$, NCr$, Cz$, NCz$, CR$) pelas paridades oficiais.
+- **Multas processuais e honorários**: presets do CPC e múltiplas verbas honorárias com rateio entre partes (art. 85, § 14, CPC).
+- **Demonstrativo e exportação controlada**: PDF (impressão), Excel (.xlsx com abas Resumo, Parcelas, Critérios e Auditoria) e CSV. O usuário escolhe exatamente o que sai no arquivo (responsável, registro, contato, assinatura, processo, partes, documentos, notas, critérios, auditoria, rodapé), com atalhos "Completo", "Sem dados do responsável" e "Anônimo". O título do PDF e os metadados do Excel não carregam autoria.
+- **Portabilidade**: `.json` (com opção de remover responsável, partes e dados do processo) e sincronização opcional via GitHub Gist privado.
 
-## Atualização automática dos índices oficiais
+## Índices oficiais (série histórica integral)
 
-O workflow `.github/workflows/update-indices.yml` executa diariamente às 09h00 (BRT) o script `scripts/fetch_indices.py`, coletando diretamente do BCB SGS e do IBGE:
+O workflow `.github/workflows/update-indices.yml` executa diariamente `scripts/fetch_indices.py`, que coleta cada série desde a primeira competência disponível na fonte:
 
-- `IPCA` (BCB 433 / IBGE 1737)
-- `IPCA-E` (BCB 10764)
-- `INPC` (BCB 188 / IBGE 1736)
-- `IGP-M` (BCB 189)
-- `IGP-DI` (BCB 190)
-- `TR` (BCB 226)
-- `SELIC` (BCB 4390)
-- `Poupança` (BCB 196)
-- `Taxa Legal – Lei nº 14.905/2024` (BCB 29543)
+| Chave | Série | Fonte |
+|---|---|---|
+| `IPCA` | IPCA | IBGE / BCB SGS 433 (complemento IBGE 1737) |
+| `IPCA_E` | IPCA-E | BCB SGS 10764 |
+| `IPCA_15` | IPCA-15 | BCB SGS 7478 |
+| `INPC` | INPC | IBGE / BCB SGS 188 (complemento IBGE 1736) |
+| `IGPM` | IGP-M | FGV / BCB SGS 189 |
+| `IGPDI` | IGP-DI | FGV / BCB SGS 190 |
+| `IGP10` | IGP-10 | FGV / BCB SGS 7447 |
+| `IPC_BR` | IPC-Br | FGV / BCB SGS 191 |
+| `IPC_FIPE` | IPC-Fipe | Fipe / BCB SGS 193 |
+| `INCC` | INCC-DI | FGV / BCB SGS 192 |
+| `INCC_M` | INCC-M | FGV / BCB SGS 7456 |
+| `TR` | TR mensal | BCB SGS 7811 |
+| `SELIC` | SELIC acumulada no mês | BCB SGS 4390 |
+| `CDI` | CDI acumulado no mês | BCB SGS 4391 |
+| `TAXA_LEGAL` | Taxa Legal (Lei nº 14.905/2024) | BCB SGS 29543 |
+| `POUPANCA_RENT` | Poupança – rentabilidade total | BCB SGS 196 (antes de 06/2012: SGS 25) |
+| `POUPANCA` | Poupança – somente juros (sem TR) | derivada: (1 + rentabilidade)/(1 + TR) − 1; 0,5% a.m. antes de 06/2012 |
+
+SELIC e CDI do mês corrente só entram na base depois de encerrado o mês.
 
 ## Desenvolvimento local
 
 ```bash
 npm install
 npm run update-indices
+npm test
 npm run dev
 ```

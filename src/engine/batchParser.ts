@@ -1,4 +1,5 @@
 import type { Parcel, ParcelCategory } from '../types/calculator';
+import { parseDateToken, parseMoney } from '../utils/parse';
 
 export interface BatchSeriesOptions {
   startDate: string; // YYYY-MM-DD
@@ -53,12 +54,13 @@ export function generateBatchSeries(opts: BatchSeriesOptions): Parcel[] {
     });
     count += 1;
 
-    if (opts.includeThirteenth && cm === 12) {
+    const thirteenthDate = `${cy}-12-20`;
+    if (opts.includeThirteenth && cm === 12 && thirteenthDate <= endStr) {
       parcels.push({
         id: `p-${Date.now()}-${count}-13-${Math.random().toString(36).slice(2, 6)}`,
         description: `13º / Parcela extra (${cy})`,
         category: opts.category,
-        date: `${cy}-12-20`,
+        date: thirteenthDate,
         amount: val,
         regimeId: opts.regimeId,
       });
@@ -74,41 +76,6 @@ export function generateBatchSeries(opts: BatchSeriesOptions): Parcel[] {
   }
 
   return parcels;
-}
-
-function normalizeDateToken(raw: string): string | null {
-  const s = raw.trim();
-  // DD/MM/AAAA
-  let m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-  if (m) {
-    return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  }
-  // AAAA-MM-DD
-  m = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
-  if (m) {
-    return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-  }
-  // MM/AAAA
-  m = s.match(/^(\d{1,2})[\/\-](\d{4})$/);
-  if (m) {
-    return `${m[2]}-${m[1].padStart(2, '0')}-01`;
-  }
-  return null;
-}
-
-function normalizeMoneyToken(raw: string): number | null {
-  const cleaned = raw
-    .trim()
-    .replace(/^R\$\s*/i, '')
-    .replace(/\s+/g, '');
-  if (!cleaned) return null;
-  // Formato brasileiro: 1.234,56
-  if (cleaned.includes(',')) {
-    const v = Number(cleaned.replace(/\./g, '').replace(',', '.'));
-    return Number.isFinite(v) ? v : null;
-  }
-  const v = Number(cleaned);
-  return Number.isFinite(v) ? v : null;
 }
 
 export interface ParsedPasteRow {
@@ -141,12 +108,12 @@ export function parseSpreadsheetPaste(
       return;
     }
 
-    const date = normalizeDateToken(cols[0]);
-    const amount = normalizeMoneyToken(cols[1]);
+    const date = parseDateToken(cols[0]);
+    const amount = parseMoney(cols[1]);
     if (!date) {
-      // Pula possível cabeçalho
-      if (idx === 0 && /data|venc/i.test(cols[0])) return;
-      errors.push(`Linha ${idx + 1}: data inválida ("${cols[0]}"). Use DD/MM/AAAA ou MM/AAAA.`);
+      // Pula cabeçalhos e linhas de título
+      if (/data|venc|compet|per[ií]odo|m[eê]s/i.test(cols[0]) || !/\d/.test(cols[0])) return;
+      errors.push(`Linha ${idx + 1}: data inválida ("${cols[0]}"). Use DD/MM/AAAA, MM/AAAA ou jan/2023.`);
       return;
     }
     if (amount === null) {

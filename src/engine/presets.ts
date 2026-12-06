@@ -1,181 +1,176 @@
-import type { UpdateRegime } from '../types/calculator';
+import type { RegimePeriod, UpdateRegime } from '../types/calculator';
+
+function period(p: Partial<RegimePeriod> & Pick<RegimePeriod, 'id' | 'label'>): RegimePeriod {
+  return {
+    startDate: '',
+    endDate: '',
+    correctionIndex: 'NONE',
+    ignoreDeflation: false,
+    interestType: 'NONE',
+    fixedInterestRate: 0,
+    interestCapitalization: 'SIMPLE',
+    compensatoryRateMonthly: 0,
+    interestPercentOfSeries: 100,
+    selicAccumulation: 'SIMPLE',
+    selicBase: 'PRINCIPAL',
+    preInterestCorrection: '',
+    ...p,
+  };
+}
+
+const LEI_14905_PERIOD = period({
+  id: 'p2',
+  label: 'Vigência da Lei nº 14.905/2024 (arts. 389 e 406 do CC)',
+  startDate: '2024-08-30',
+  correctionIndex: 'IPCA',
+  interestType: 'TAXA_LEGAL',
+});
 
 export const PRESET_REGIMES: UpdateRegime[] = [
   {
-    id: 'preset-civel-lei-14905-inpc',
-    name: 'Cível Geral – Transição Lei 14.905/2024 (INPC → IPCA + Taxa Legal)',
+    id: 'preset-civel-tema1368',
+    name: 'Cível – Tema 1368 STJ (SELIC até 29/08/2024 → IPCA + Taxa Legal)',
     description:
-      'Até 29/08/2024: INPC + juros de 1% a.m. simples (CC/2002). A partir de 30/08/2024: IPCA + Taxa Legal (Lei nº 14.905/2024 / BCB 29543).',
+      'Até 29/08/2024: SELIC como taxa do art. 406 do CC (Tema 1368 STJ), com correção pelo INPC antes do termo inicial dos juros. A partir de 30/08/2024: IPCA + Taxa Legal.',
     proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
     defaultInterestStart: 'CITACAO',
     customInterestDate: '',
     periods: [
-      {
+      period({
         id: 'p1',
-        label: 'CC/2002 anterior à Lei 14.905/2024',
-        startDate: '',
+        label: 'Art. 406 do CC – SELIC (Tema 1368 STJ)',
+        endDate: '2024-08-29',
+        correctionIndex: 'SELIC',
+        interestType: 'SELIC',
+        preInterestCorrection: 'INPC',
+      }),
+      LEI_14905_PERIOD,
+    ],
+  },
+  {
+    id: 'preset-civel-lei-14905-inpc',
+    name: 'Cível – INPC + 1% a.m. → IPCA + Taxa Legal (Lei 14.905/2024)',
+    description:
+      'Até 29/08/2024: INPC + juros de 1% a.m. simples (quando assim fixado no título). A partir de 30/08/2024: IPCA + Taxa Legal.',
+    proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
+    defaultInterestStart: 'CITACAO',
+    customInterestDate: '',
+    periods: [
+      period({
+        id: 'p1',
+        label: 'Anterior à Lei nº 14.905/2024 (INPC + 1% a.m.)',
         endDate: '2024-08-29',
         correctionIndex: 'INPC',
-        ignoreDeflation: false,
         interestType: 'FIXED_MONTHLY',
-        fixedInterestRate: 1.0,
-        interestCapitalization: 'SIMPLE',
-        compensatoryRateMonthly: 0,
-      },
-      {
-        id: 'p2',
-        label: 'Vigência Lei nº 14.905/2024 (art. 389 e 406 CC)',
-        startDate: '2024-08-30',
-        endDate: '',
-        correctionIndex: 'IPCA',
-        ignoreDeflation: false,
-        interestType: 'TAXA_LEGAL',
-        fixedInterestRate: 0,
-        interestCapitalization: 'SIMPLE',
-        compensatoryRateMonthly: 0,
-      },
+        fixedInterestRate: 1,
+      }),
+      LEI_14905_PERIOD,
     ],
   },
   {
     id: 'preset-civel-lei-14905-ipcae',
-    name: 'Cível / Federal – Transição Lei 14.905/2024 (IPCA-E → IPCA + Taxa Legal)',
+    name: 'Cível / Federal – IPCA-E + 1% a.m. → IPCA + Taxa Legal',
     description:
-      'Até 29/08/2024: IPCA-E + juros de 1% a.m. simples. A partir de 30/08/2024: IPCA + Taxa Legal (BCB 29543).',
+      'Até 29/08/2024: IPCA-E + juros de 1% a.m. simples. A partir de 30/08/2024: IPCA + Taxa Legal.',
     proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
     defaultInterestStart: 'CITACAO',
     customInterestDate: '',
     periods: [
-      {
+      period({
         id: 'p1',
-        label: 'Anterior à Lei 14.905/2024 (IPCA-E)',
-        startDate: '',
+        label: 'Anterior à Lei nº 14.905/2024 (IPCA-E + 1% a.m.)',
         endDate: '2024-08-29',
         correctionIndex: 'IPCA_E',
-        ignoreDeflation: false,
         interestType: 'FIXED_MONTHLY',
-        fixedInterestRate: 1.0,
-        interestCapitalization: 'SIMPLE',
-        compensatoryRateMonthly: 0,
-      },
-      {
-        id: 'p2',
-        label: 'Vigência Lei nº 14.905/2024',
-        startDate: '2024-08-30',
-        endDate: '',
-        correctionIndex: 'IPCA',
-        ignoreDeflation: false,
-        interestType: 'TAXA_LEGAL',
-        fixedInterestRate: 0,
-        interestCapitalization: 'SIMPLE',
-        compensatoryRateMonthly: 0,
-      },
+        fixedInterestRate: 1,
+      }),
+      LEI_14905_PERIOD,
     ],
   },
   {
     id: 'preset-fazenda-ec113',
     name: 'Fazenda Pública – EC 113/2021 (IPCA-E + Poupança → SELIC)',
     description:
-      'Até 08/12/2021: IPCA-E + juros da poupança (Tema 810 STF). A partir de 09/12/2021: SELIC englobada (art. 3º da EC 113/2021).',
+      'Até 08/12/2021: IPCA-E + juros da poupança (Tema 810 STF). A partir de 09/12/2021: SELIC englobada (art. 3º da EC 113/2021) sobre o valor consolidado (principal corrigido + juros), na linha do art. 22 da Res. CNJ 303/2019 (redação da Res. CNJ 448/2022).',
     proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
     defaultInterestStart: 'CITACAO',
     customInterestDate: '',
     periods: [
-      {
+      period({
         id: 'p1',
         label: 'Tema 810 STF / Lei 11.960/2009',
-        startDate: '',
         endDate: '2021-12-08',
         correctionIndex: 'IPCA_E',
-        ignoreDeflation: false,
         interestType: 'POUPANCA',
-        fixedInterestRate: 0,
-        interestCapitalization: 'SIMPLE',
-        compensatoryRateMonthly: 0,
-      },
-      {
+      }),
+      period({
         id: 'p2',
         label: 'EC nº 113/2021 (SELIC englobada)',
         startDate: '2021-12-09',
-        endDate: '',
         correctionIndex: 'SELIC',
-        ignoreDeflation: false,
         interestType: 'SELIC',
-        fixedInterestRate: 0,
-        interestCapitalization: 'SIMPLE',
-        compensatoryRateMonthly: 0,
-      },
+        selicBase: 'CONSOLIDATED',
+      }),
     ],
   },
   {
     id: 'preset-somente-correcao-inpc',
     name: 'Apenas Correção Monetária – INPC (Custas / Ressarcimentos)',
-    description:
-      'Atualização monetária pura pelo INPC (IBGE), sem incidência de juros moratórios.',
+    description: 'Atualização monetária pura pelo INPC (IBGE), sem juros moratórios.',
     proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
     defaultInterestStart: 'PARCEL_DATE',
     customInterestDate: '',
-    periods: [
-      {
-        id: 'p1',
-        label: 'INPC sem juros',
-        startDate: '',
-        endDate: '',
-        correctionIndex: 'INPC',
-        ignoreDeflation: false,
-        interestType: 'NONE',
-        fixedInterestRate: 0,
-        interestCapitalization: 'SIMPLE',
-        compensatoryRateMonthly: 0,
-      },
-    ],
+    periods: [period({ id: 'p1', label: 'INPC sem juros', correctionIndex: 'INPC' })],
   },
   {
     id: 'preset-selic-pura',
-    name: 'SELIC Pura (Tributário / Art. 406 – Tema 1368 STJ)',
+    name: 'SELIC Pura (Tributário / englobada)',
     description:
-      'Taxa SELIC mensal acumulada (BCB 4390), englobando correção monetária e juros sem cumulação.',
+      'Taxa SELIC mensal acumulada (BCB 4390), englobando correção monetária e juros, sem cumulação.',
     proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
     defaultInterestStart: 'PARCEL_DATE',
     customInterestDate: '',
     periods: [
-      {
-        id: 'p1',
-        label: 'SELIC englobada',
-        startDate: '',
-        endDate: '',
-        correctionIndex: 'SELIC',
-        ignoreDeflation: false,
-        interestType: 'SELIC',
-        fixedInterestRate: 0,
-        interestCapitalization: 'SIMPLE',
-        compensatoryRateMonthly: 0,
-      },
+      period({ id: 'p1', label: 'SELIC englobada', correctionIndex: 'SELIC', interestType: 'SELIC' }),
     ],
   },
   {
     id: 'preset-contratual-igpm',
     name: 'Contratual – IGP-M + 1% a.m.',
-    description:
-      'Correção pelo IGP-M (FGV) cumulada com juros moratórios de 1% ao mês simples.',
+    description: 'Correção pelo IGP-M (FGV), sem deflação, cumulada com juros moratórios de 1% a.m. simples.',
     proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
     defaultInterestStart: 'PARCEL_DATE',
     customInterestDate: '',
     periods: [
-      {
+      period({
         id: 'p1',
         label: 'IGP-M + 1% a.m.',
-        startDate: '',
-        endDate: '',
         correctionIndex: 'IGPM',
         ignoreDeflation: true,
         interestType: 'FIXED_MONTHLY',
-        fixedInterestRate: 1.0,
-        interestCapitalization: 'SIMPLE',
-        compensatoryRateMonthly: 0,
-      },
+        fixedInterestRate: 1,
+      }),
     ],
   },
 ];
+
+export function blankPeriod(id: string, label: string, startDate = ''): RegimePeriod {
+  return period({ id, label, startDate, correctionIndex: 'IPCA', interestType: 'TAXA_LEGAL' });
+}
 
 export function cloneRegime(regime: UpdateRegime, newId?: string): UpdateRegime {
   return {

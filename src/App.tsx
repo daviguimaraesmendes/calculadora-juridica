@@ -11,9 +11,10 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import type { CalculationState, IndicesDatabase } from './types/calculator';
-import { PRESET_REGIMES, cloneRegime } from './engine/presets';
+import { createInitialState, normalizeState } from './engine/state';
+import { printTitle } from './engine/exporters';
 import { runCalculation } from './engine/calculator';
-import { formatBRL, todayISO } from './utils/format';
+import { formatBRL } from './utils/format';
 import { CaseInfoTab } from './components/CaseInfoTab';
 import { RegimesTab } from './components/RegimesTab';
 import { ParcelsTab } from './components/ParcelsTab';
@@ -23,62 +24,17 @@ import { CloudIndicesModal } from './components/CloudIndicesModal';
 
 const STORAGE_KEY = 'calc_jur_davi_state_v1';
 
-function createInitialState(): CalculationState {
-  const civelRegime = cloneRegime(PRESET_REGIMES[0], 'reg-civel-padrao');
-  const custasRegime = cloneRegime(PRESET_REGIMES[3], 'reg-custas-inpc');
-
+/** Reatribui ao regime padrão parcelas e verbas cujo regime deixou de existir. */
+function reconcileRegimes(state: CalculationState): CalculationState {
+  const ids = new Set(state.regimes.map((r) => r.id));
+  const def = ids.has(state.defaultRegimeId) ? state.defaultRegimeId : state.regimes[0]?.id;
+  const fix = (id?: string) => (id && ids.has(id) ? id : def);
   return {
-    id: `calc-${Date.now()}`,
-    title: 'Novo Cálculo Jurídico',
-    updatedAt: new Date().toISOString(),
-    caseInfo: {
-      processNumber: '',
-      court: '',
-      phase: 'Cumprimento de Sentença',
-      baseDate: todayISO(),
-      filingDate: '',
-      citationDate: '',
-      judgmentDate: '',
-      finalityDate: '',
-      caseValue: 0,
-      caseValueDate: '',
-      notes: '',
-      parties: [
-        { id: 'party-1', name: '', document: '', role: 'EXEQUENTE' },
-        { id: 'party-2', name: '', document: '', role: 'EXECUTADO' },
-      ],
-    },
-    regimes: [civelRegime, custasRegime],
-    defaultRegimeId: civelRegime.id,
-    parcels: [],
-    fines: [
-      {
-        id: 'fine-523',
-        name: 'Multa do art. 523, § 1º, do CPC (10%)',
-        type: 'ART_523_CPC',
-        enabled: false,
-        rateOrAmount: 10,
-        base: 'CONDENACAO_LIQUIDA',
-      },
-    ],
-    fees: [
-      {
-        id: 'fee-conhecimento',
-        name: 'Honorários sucumbenciais – fase de conhecimento (10%)',
-        enabled: true,
-        mode: 'PERCENTAGE',
-        rateOrAmount: 10,
-        base: 'CONDENACAO_TOTAL',
-        splits: [
-          {
-            id: 'sp-1',
-            partyName: 'Executado',
-            role: 'EXECUTADO',
-            sharePercent: 100,
-          },
-        ],
-      },
-    ],
+    ...state,
+    defaultRegimeId: def,
+    parcels: state.parcels.map((p) => (ids.has(p.regimeId) ? p : { ...p, regimeId: def })),
+    fines: state.fines.map((f) => (f.regimeId && !ids.has(f.regimeId) ? { ...f, regimeId: fix(f.regimeId) } : f)),
+    fees: state.fees.map((f) => (f.regimeId && !ids.has(f.regimeId) ? { ...f, regimeId: fix(f.regimeId) } : f)),
   };
 }
 
@@ -89,10 +45,7 @@ export default function App() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as CalculationState;
-        if (parsed && parsed.caseInfo && Array.isArray(parsed.regimes)) {
-          return parsed;
-        }
+        return normalizeState(JSON.parse(raw));
       }
     } catch {
       // ignora estado corrompido
@@ -105,13 +58,22 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('PARCELS');
   const [modalMode, setModalMode] = useState<'CLOUD' | 'INDICES' | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('calc_jur_theme');
-    return saved === 'dark' ? 'dark' : 'light';
+    try {
+      const saved = localStorage.getItem('calc_jur_theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {
+      // sem armazenamento
+    }
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('calc_jur_theme', theme);
+    try {
+      localStorage.setItem('calc_jur_theme', theme);
+    } catch {
+      // sem armazenamento
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -134,6 +96,23 @@ export default function App() {
 
   const result = useMemo(() => runCalculation(state, db), [state, db]);
 
+  // Título da janela = nome sugerido do PDF e cabeçalho da impressão: nunca leva dados não autorizados
+  useEffect(() => {
+    const original = document.title;
+    const before = () => {
+      document.title = printTitle(state, state.exportOptions);
+    };
+    const after = () => {
+      document.title = original;
+    };
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+    };
+  }, [state]);
+
   const handleReset = () => {
     if (window.confirm('Limpar o cálculo atual e iniciar uma nova conta em branco?')) {
       setState(createInitialState());
@@ -146,7 +125,7 @@ export default function App() {
       <header className="topbar no-print">
         <div className="topbar-inner">
           <div className="brand-block">
-            <span className="brand-tag">Davi Guimarães Mendes · Advocacia</span>
+            <span className="brand-tag">Correção monetária · Juros · Honorários</span>
             <h1 className="brand-title">Calculadora Jurídica – Atualização de Créditos</h1>
           </div>
 
@@ -159,9 +138,7 @@ export default function App() {
             >
               <Database size={14} />
               Índices BCB/IBGE
-              {db?.meta?.IPCA?.lastMonth && (
-                <span className="tab-badge">{db.meta.IPCA.lastMonth}</span>
-              )}
+              {db?.meta && <span className="tab-badge">{Object.keys(db.meta).length}</span>}
             </button>
             <button
               type="button"
@@ -269,6 +246,8 @@ export default function App() {
             onTitleChange={(title) => setState((s) => ({ ...s, title }))}
             caseInfo={state.caseInfo}
             onChange={(caseInfo) => setState((s) => ({ ...s, caseInfo }))}
+            responsible={state.responsible}
+            onResponsibleChange={(responsible) => setState((s) => ({ ...s, responsible }))}
           />
         )}
 
@@ -277,8 +256,11 @@ export default function App() {
             regimes={state.regimes}
             defaultRegimeId={state.defaultRegimeId}
             onChange={(regimes, defaultRegimeId) =>
-              setState((s) => ({ ...s, regimes, defaultRegimeId }))
+              setState((s) => reconcileRegimes({ ...s, regimes, defaultRegimeId }))
             }
+            db={db}
+            customSeries={state.customSeries}
+            onChangeCustomSeries={(customSeries) => setState((s) => ({ ...s, customSeries }))}
           />
         )}
 
@@ -289,6 +271,8 @@ export default function App() {
             regimes={state.regimes}
             defaultRegimeId={state.defaultRegimeId}
             onChange={(parcels) => setState((s) => ({ ...s, parcels }))}
+            convertHistoricalCurrency={state.convertHistoricalCurrency}
+            onToggleCurrency={(v) => setState((s) => ({ ...s, convertHistoricalCurrency: v }))}
           />
         )}
 
@@ -305,7 +289,14 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'REPORT' && <ReportTab state={state} result={result} db={db} />}
+        {activeTab === 'REPORT' && (
+          <ReportTab
+            state={state}
+            result={result}
+            db={db}
+            onExportOptionsChange={(exportOptions) => setState((s) => ({ ...s, exportOptions }))}
+          />
+        )}
       </main>
 
       {modalMode && (
@@ -314,7 +305,7 @@ export default function App() {
           state={state}
           db={db}
           onImportState={(next) => {
-            setState(next);
+            setState(reconcileRegimes(next));
             setModalMode(null);
           }}
           onClose={() => setModalMode(null)}

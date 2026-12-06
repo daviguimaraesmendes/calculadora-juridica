@@ -30,6 +30,9 @@ jobs:
       - name: Instalar dependências
         run: npm ci
 
+      - name: Testes do motor de cálculo
+        run: npm test
+
       - name: Build de produção
         run: npm run build
 

@@ -98,6 +98,7 @@ export async function loadCalculationFromGist(
   if (!file) {
     throw new Error('Arquivo de cálculo não encontrado neste Gist.');
   }
-  const content = file.content ?? (await (await fetch(file.raw_url)).text());
+  const content =
+    file.truncated || file.content == null ? await (await fetch(file.raw_url)).text() : file.content;
   return JSON.parse(content) as CalculationState;
 }

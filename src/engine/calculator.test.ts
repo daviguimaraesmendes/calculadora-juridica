@@ -1,0 +1,226 @@
+import { describe, expect, it } from 'vitest';
+import { calculateSingleAmount, makeCalcContext, runCalculation } from './calculator';
+import { divisorToReal, currencyAt } from './currency';
+import { createInitialState } from './state';
+import { blankPeriod } from './presets';
+import { parseDateToken, parseMoney } from '../utils/parse';
+import { extractFromLines, indexNumbersToRates } from './importers';
+import type { IndicesDatabase, UpdateRegime } from '../types/calculator';
+
+const db: IndicesDatabase = {
+  updatedAt: '2026-01-01T00:00:00Z',
+  meta: {} as IndicesDatabase['meta'],
+  series: {
+    IPCA: { '2024-01': 1, '2024-02': 2, '2024-03': 0.5, '2024-04': 1 },
+    SELIC: { '2024-01': 1, '2024-02': 1, '2024-03': 1, '2024-04': 1 },
+    INPC: { '2024-01': 0.5, '2024-02': 0.5, '2024-03': 0.5, '2024-04': 0.5 },
+  },
+};
+
+function regime(partial: Partial<UpdateRegime> & { periods: UpdateRegime['periods'] }): UpdateRegime {
+  return {
+    id: 'r',
+    name: 'teste',
+    description: '',
+    proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
+    defaultInterestStart: 'PARCEL_DATE',
+    customInterestDate: '',
+    ...partial,
+  };
+}
+
+const ipcaOnly = regime({ periods: [{ ...blankPeriod('p', 'IPCA'), interestType: 'NONE' }] });
+
+describe('mês cheio', () => {
+  it('não aplica índice quando parcela e data-base estão no mesmo mês', () => {
+    const r = calculateSingleAmount(1000, '2024-02-05', '2024-02-28', '2024-02-05', ipcaOnly, makeCalcContext(db, []));
+    expect(r.correctedAmount).toBeCloseTo(1000, 8);
+  });
+
+  it('aplica do mês da parcela ao mês anterior à data-base', () => {
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', ipcaOnly, makeCalcContext(db, []));
+    expect(r.correctedAmount).toBeCloseTo(1000 * 1.01 * 1.02 * 1.005, 6);
+    expect(r.months).toHaveLength(3);
+  });
+
+  it('respeita as opções de incluir/excluir mês inicial e final', () => {
+    const reg = { ...ipcaOnly, includeStartMonth: false, includeEndMonth: true };
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', reg, makeCalcContext(db, []));
+    expect(r.correctedAmount).toBeCloseTo(1000 * 1.02 * 1.005 * 1.01, 6);
+  });
+});
+
+describe('pro rata die', () => {
+  it('conta (data final − data inicial) dias no mesmo mês', () => {
+    const reg = { ...ipcaOnly, proRataMode: 'PRO_RATA_DIE' as const };
+    const r = calculateSingleAmount(1000, '2024-01-01', '2024-01-31', '2024-01-01', reg, makeCalcContext(db, []));
+    expect(r.months[0].weight).toBeCloseTo(30 / 31, 10);
+    expect(r.correctedAmount).toBeCloseTo(1000 * Math.pow(1.01, 30 / 31), 8);
+  });
+
+  it('juros começam no dia exato do termo inicial', () => {
+    const reg = regime({
+      proRataMode: 'PRO_RATA_DIE',
+      periods: [{ ...blankPeriod('p', 'x'), correctionIndex: 'NONE', interestType: 'FIXED_MONTHLY', fixedInterestRate: 1 }],
+    });
+    // juros desde 16/02 (fev/2024 = 29 dias): 13 dias em fevereiro + março inteiro
+    const r = calculateSingleAmount(1000, '2024-01-01', '2024-03-31', '2024-02-16', reg, makeCalcContext(db, []));
+    expect(r.interestAmount).toBeCloseTo(1000 * 0.01 * (13 / 29 + 1), 6);
+  });
+});
+
+describe('juros', () => {
+  it('juros simples de 1% a.m. desde o termo inicial', () => {
+    const reg = regime({
+      periods: [{ ...blankPeriod('p', 'x'), correctionIndex: 'NONE', interestType: 'FIXED_MONTHLY', fixedInterestRate: 1 }],
+    });
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-02-20', reg, makeCalcContext(db, []));
+    expect(r.interestAmount).toBeCloseTo(20, 8); // fev e mar
+  });
+
+  it('percentual da série de juros', () => {
+    const reg = regime({
+      periods: [{ ...blankPeriod('p', 'x'), correctionIndex: 'NONE', interestType: 'SELIC_NAO', interestPercentOfSeries: 70 }],
+    });
+    reg.periods[0].interestType = 'INPC';
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-03-05', '2024-01-10', reg, makeCalcContext(db, []));
+    expect(r.interestAmount).toBeCloseTo(1000 * 0.0035 * 2, 8);
+  });
+});
+
+describe('SELIC', () => {
+  const selic = (extra = {}) =>
+    regime({ periods: [{ ...blankPeriod('p', 'S'), correctionIndex: 'SELIC', interestType: 'SELIC', ...extra }] });
+
+  it('soma simples das taxas mensais', () => {
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', selic(), makeCalcContext(db, []));
+    expect(r.subtotal).toBeCloseTo(1030, 8);
+  });
+
+  it('acumulação composta opcional', () => {
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', selic({ selicAccumulation: 'COMPOUND' }), makeCalcContext(db, []));
+    expect(r.subtotal).toBeCloseTo(1000 * 1.01 ** 3, 8);
+  });
+
+  it('corrige por outro índice antes do termo inicial dos juros', () => {
+    const r = calculateSingleAmount(
+      1000,
+      '2024-01-10',
+      '2024-04-05',
+      '2024-03-01',
+      selic({ preInterestCorrection: 'IPCA' }),
+      makeCalcContext(db, [])
+    );
+    // jan e fev por IPCA; mar por SELIC
+    expect(r.subtotal).toBeCloseTo(1000 * 1.01 * 1.02 * 1.01, 6);
+  });
+
+  it('incide sobre o valor consolidado quando configurado', () => {
+    const reg = regime({
+      periods: [
+        { ...blankPeriod('a', 'antes'), endDate: '2024-02-10', correctionIndex: 'NONE', interestType: 'FIXED_MONTHLY', fixedInterestRate: 1 },
+        { ...blankPeriod('b', 'depois'), startDate: '2024-02-11', correctionIndex: 'SELIC', interestType: 'SELIC', selicBase: 'CONSOLIDATED' },
+      ],
+    });
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', reg, makeCalcContext(db, []));
+    // jan: juros 1% (10); fev e mar: SELIC 2% sobre 1010
+    expect(r.subtotal).toBeCloseTo(1000 + 10 + 1010 * 0.02, 8);
+  });
+});
+
+describe('séries personalizadas e taxa fixa', () => {
+  it('usa série personalizada como índice de correção', () => {
+    const reg = regime({ periods: [{ ...blankPeriod('p', 'c'), correctionIndex: 'custom:minha', interestType: 'NONE' }] });
+    const ctx = makeCalcContext(db, [{ id: 'minha', name: 'Minha', description: '', values: { '2024-01': 10, '2024-02': 10 } }]);
+    const r = calculateSingleAmount(100, '2024-01-01', '2024-03-01', '2024-01-01', reg, ctx);
+    expect(r.correctedAmount).toBeCloseTo(121, 8);
+  });
+
+  it('taxa fixa anual de correção vira mensal equivalente', () => {
+    const reg = regime({
+      periods: [{ ...blankPeriod('p', 'c'), correctionIndex: 'FIXED', fixedCorrectionRate: 12, fixedCorrectionUnit: 'ANNUAL', interestType: 'NONE' }],
+    });
+    const r = calculateSingleAmount(100, '2024-01-01', '2025-01-01', '2024-01-01', reg, makeCalcContext(db, []));
+    expect(r.correctedAmount).toBeCloseTo(112, 6);
+  });
+
+  it('registra competências sem índice e lacunas de faixa', () => {
+    const reg = regime({ periods: [{ ...blankPeriod('p', 'c'), startDate: '2024-03-01', interestType: 'NONE' }] });
+    const ctx = makeCalcContext(db, []);
+    const r = calculateSingleAmount(100, '2024-01-01', '2024-07-01', '2024-01-01', reg, ctx);
+    expect(r.warnings.some((w) => w.includes('sem faixa'))).toBe(true);
+    expect(Array.from(ctx.missing.get('IPCA') || [])).toEqual(['2024-05', '2024-06']);
+  });
+});
+
+describe('moedas anteriores ao Real', () => {
+  it('converte Cruzeiro Real e Cruzado Novo', () => {
+    expect(divisorToReal('1994-06-30')).toBe(2750);
+    expect(divisorToReal('1993-07-15')).toBe(2750 * 1000);
+    // NCz$ → Cr$ (1990) é 1:1
+    expect(divisorToReal('1989-06-01')).toBe(2750 * 1000);
+    expect(divisorToReal('1987-01-01')).toBe(2750 * 1000 * 1000);
+    expect(divisorToReal('1994-07-01')).toBe(1);
+    expect(currencyAt('1987-01-01').symbol).toBe('Cz$');
+  });
+
+  it('runCalculation converte a parcela antiga', () => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '1994-07-01';
+    st.regimes = [ipcaOnly];
+    st.defaultRegimeId = 'r';
+    st.parcels = [{ id: 'x', description: 'antiga', category: 'PRINCIPAL', date: '1994-06-30', amount: 2750, regimeId: 'r' }];
+    const res = runCalculation(st, { ...db, series: { IPCA: { '1994-06': 0 } } });
+    expect(res.parcelResults[0].amountInReais).toBeCloseTo(1, 10);
+    expect(res.parcelResults[0].originalCurrency).toBe('CR$');
+  });
+});
+
+describe('parsers', () => {
+  it('valores monetários', () => {
+    expect(parseMoney('1.234,56')).toBe(1234.56);
+    expect(parseMoney('1234.56')).toBe(1234.56);
+    expect(parseMoney('1,234.56')).toBe(1234.56);
+    expect(parseMoney('15000,00')).toBe(15000);
+    expect(parseMoney('1.500')).toBe(1500);
+    expect(parseMoney('R$ 2.500,00')).toBe(2500);
+    expect(parseMoney('(1.000,00)')).toBe(-1000);
+    expect(parseMoney('-1.000,00')).toBe(-1000);
+    expect(parseMoney('abc')).toBeNull();
+  });
+
+  it('datas', () => {
+    expect(parseDateToken('10/01/2023')).toBe('2023-01-10');
+    expect(parseDateToken('01/2023')).toBe('2023-01-01');
+    expect(parseDateToken('jan/2023')).toBe('2023-01-01');
+    expect(parseDateToken('março de 2024')).toBe('2024-03-01');
+    expect(parseDateToken('2023-02-31')).toBeNull();
+    expect(parseDateToken(45000)).toBe('2023-03-15');
+  });
+
+  it('linhas de PDF', () => {
+    const out = extractFromLines(
+      [
+        'DEMONSTRATIVO DE CÁLCULO',
+        '10/01/2023  Aluguel janeiro  R$ 2.500,00  1,0234  2.558,50',
+        '10/02/2023  Aluguel fevereiro  2.500,00  1,0200  2.550,00',
+        'TOTAL  15/03/2023  5.108,50',
+      ],
+      { valueOrdinal: 1, skipTotals: true }
+    );
+    expect(out.rows.map((r) => [r.date, r.value])).toEqual([
+      ['2023-01-10', 2500],
+      ['2023-02-10', 2500],
+    ]);
+  });
+
+  it('número-índice em variação', () => {
+    const r = indexNumbersToRates([
+      { ym: '2024-01', value: 100 },
+      { ym: '2024-02', value: 101 },
+    ]);
+    expect(r['2024-02']).toBeCloseTo(1, 6);
+  });
+});

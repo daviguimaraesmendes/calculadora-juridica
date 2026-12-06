@@ -1,31 +1,27 @@
-export type IndexKey =
-  | 'IPCA'
-  | 'IPCA_E'
-  | 'INPC'
-  | 'IGPM'
-  | 'IGPDI'
-  | 'TR'
-  | 'SELIC'
-  | 'POUPANCA'
-  | 'TAXA_LEGAL';
+/**
+ * Chave de série oficial presente em public/data/indices.json (ex.: IPCA, INPC, IGPM, SELIC,
+ * TAXA_LEGAL, POUPANCA...). O catálogo é dinâmico: novas séries do coletor aparecem sem
+ * alteração de código.
+ */
+export type IndexKey = string;
 
-export type CorrectionIndex =
-  | 'NONE'
-  | 'IPCA'
-  | 'IPCA_E'
-  | 'INPC'
-  | 'IGPM'
-  | 'IGPDI'
-  | 'TR'
-  | 'SELIC';
+/**
+ * Índice de correção de uma faixa:
+ *  - 'NONE'            sem correção
+ *  - 'FIXED'           taxa fixa informada pelo usuário (% a.m. ou % a.a.)
+ *  - '<CHAVE OFICIAL>' qualquer série da base (IPCA, INPC, IGPM, TR, SELIC...)
+ *  - 'custom:<id>'     série personalizada criada pelo usuário
+ * 'SELIC' é tratada como SELIC englobada (correção + juros).
+ */
+export type CorrectionIndex = string;
 
-export type InterestType =
-  | 'NONE'
-  | 'FIXED_MONTHLY'
-  | 'FIXED_ANNUAL'
-  | 'TAXA_LEGAL'
-  | 'POUPANCA'
-  | 'SELIC';
+/**
+ * Juros de uma faixa:
+ *  - 'NONE' | 'FIXED_MONTHLY' | 'FIXED_ANNUAL'
+ *  - 'SELIC' (englobada, sem cumulação)
+ *  - '<CHAVE OFICIAL>' (TAXA_LEGAL, POUPANCA, CDI...) ou 'custom:<id>'
+ */
+export type InterestType = string;
 
 export type InterestCapitalization = 'SIMPLE' | 'COMPOUND';
 
@@ -40,6 +36,7 @@ export type ProRataMode = 'FULL_MONTH' | 'PRO_RATA_DIE';
 
 export interface IndexMeta {
   name: string;
+  group?: string;
   description: string;
   source: string;
   kind: 'correction' | 'interest' | 'selic';
@@ -54,6 +51,15 @@ export interface IndicesDatabase {
   series: Record<IndexKey, Record<string, number>>;
 }
 
+/** Série de taxas mensais (%) definida pelo usuário para o caso concreto. */
+export interface CustomSeries {
+  id: string;
+  name: string;
+  description: string;
+  /** Competência YYYY-MM → variação/taxa do mês em % */
+  values: Record<string, number>;
+}
+
 export interface RegimePeriod {
   id: string;
   label: string;
@@ -62,14 +68,28 @@ export interface RegimePeriod {
   /** Data final da faixa (YYYY-MM-DD) ou vazio para até a data-base */
   endDate: string;
   correctionIndex: CorrectionIndex;
+  /** Taxa usada quando correctionIndex = 'FIXED' */
+  fixedCorrectionRate?: number;
+  fixedCorrectionUnit?: 'MONTHLY' | 'ANNUAL';
   /** Se true, índices negativos são substituídos por 0% no mês */
   ignoreDeflation: boolean;
   interestType: InterestType;
   /** Taxa fixa em % (usada se interestType for FIXED_MONTHLY ou FIXED_ANNUAL) */
   fixedInterestRate: number;
+  /** Percentual da série de juros efetivamente aplicado (100 = integral; ex.: 70) */
+  interestPercentOfSeries?: number;
   interestCapitalization: InterestCapitalization;
   /** Juros compensatórios opcionais (% a.m. simples) cumulados na faixa */
   compensatoryRateMonthly: number;
+  /** SELIC: acumulação simples (soma mensal, praxe judicial) ou composta */
+  selicAccumulation?: 'SIMPLE' | 'COMPOUND';
+  /** SELIC: incide sobre o principal corrigido ou sobre o valor consolidado (principal + juros anteriores) */
+  selicBase?: 'PRINCIPAL' | 'CONSOLIDATED';
+  /**
+   * SELIC: índice de correção aplicado antes do termo inicial dos juros.
+   * Vazio = SELIC integral desde a data da parcela.
+   */
+  preInterestCorrection?: CorrectionIndex;
 }
 
 export interface UpdateRegime {
@@ -77,6 +97,10 @@ export interface UpdateRegime {
   name: string;
   description: string;
   proRataMode: ProRataMode;
+  /** Mês cheio: aplica o índice do mês da parcela (padrão true) */
+  includeStartMonth?: boolean;
+  /** Mês cheio: aplica o índice do mês da data-base (padrão false) */
+  includeEndMonth?: boolean;
   defaultInterestStart: InterestStartMode;
   customInterestDate: string;
   periods: RegimePeriod[];
@@ -96,13 +120,12 @@ export interface Parcel {
   category: ParcelCategory;
   /** YYYY-MM-DD */
   date: string;
-  /** Valor nominal positivo (para ABATIMENTO, o motor subtrai automaticamente) */
+  /** Valor nominal positivo, na moeda da data (para ABATIMENTO, o motor subtrai automaticamente) */
   amount: number;
   regimeId: string;
   /** Sobrescreve o marco inicial de juros do regime, se preenchido */
   interestStartOverride?: InterestStartMode | '';
   customInterestDate?: string;
-  /** Se true, entra na base de cálculo de multas e honorários (padrão true para principal, configurável para custas) */
   includeInBase?: boolean;
 }
 
@@ -126,12 +149,9 @@ export interface ProceduralFine {
   name: string;
   type: FineType;
   enabled: boolean;
-  /** Percentual (quando base != VALOR_FIXO) ou valor fixo/diário (quando VALOR_FIXO ou ASTREINTES) */
   rateOrAmount: number;
-  /** Usado apenas em ASTREINTES (número de dias) */
   days?: number;
   base: FineBase;
-  /** Se valor fixo, pode ser atualizado desde esta data usando o regime indicado */
   updateFromDate?: string;
   regimeId?: string;
 }
@@ -150,7 +170,6 @@ export interface FeeSplit {
   id: string;
   partyName: string;
   role: 'EXECUTADO' | 'EXEQUENTE' | 'TERCEIRO';
-  /** Percentual de responsabilidade / rateio (ex.: 100, 70, 30) */
   sharePercent: number;
   beneficiary?: string;
 }
@@ -160,13 +179,10 @@ export interface AttorneyFee {
   name: string;
   enabled: boolean;
   mode: FeeMode;
-  /** Percentual (%) quando PERCENTAGE, ou valor em R$ quando FIXED */
   rateOrAmount: number;
   base: FeeBase;
-  /** Para valor fixo: atualizar desde esta data */
   updateFromDate?: string;
   regimeId?: string;
-  /** Rateio entre partes / sucumbência recíproca (art. 85, § 14, CPC – sem compensação automática) */
   splits: FeeSplit[];
 }
 
@@ -181,18 +197,50 @@ export interface CaseInfo {
   processNumber: string;
   court: string;
   phase: string;
-  baseDate: string; // YYYY-MM-DD (data final do cálculo)
-  filingDate: string; // ajuizamento
-  citationDate: string; // citação
-  judgmentDate: string; // sentença
-  finalityDate: string; // trânsito em julgado
-  caseValue: number; // valor da causa (para honorários sobre valor da causa)
+  baseDate: string;
+  filingDate: string;
+  citationDate: string;
+  judgmentDate: string;
+  finalityDate: string;
+  caseValue: number;
   caseValueDate: string;
   notes: string;
   parties: Party[];
 }
 
+/** Responsável técnico pelo cálculo (advogado, contador, perito, assistente técnico...). */
+export interface ResponsibleInfo {
+  name: string;
+  qualification: string;
+  registration: string;
+  organization: string;
+  email: string;
+  phone: string;
+  city: string;
+}
+
+/** O que sai no PDF / Excel / CSV baixado. Nada fora daqui é impresso. */
+export interface ExportOptions {
+  showResponsible: boolean;
+  showResponsibleRegistration: boolean;
+  showResponsibleOrganization: boolean;
+  showResponsibleContact: boolean;
+  showSignatureBlock: boolean;
+  showTitle: boolean;
+  showProcessData: boolean;
+  showParties: boolean;
+  showPartyDocuments: boolean;
+  showNotes: boolean;
+  showRegimeDetails: boolean;
+  showMonthlyAudit: boolean;
+  showSourcesFooter: boolean;
+  showGeneratedAt: boolean;
+  /** Texto livre de cabeçalho (ex.: "Cálculo apresentado pela parte exequente") */
+  headerText: string;
+}
+
 export interface CalculationState {
+  schemaVersion?: number;
   id: string;
   title: string;
   updatedAt: string;
@@ -202,19 +250,25 @@ export interface CalculationState {
   parcels: Parcel[];
   fines: ProceduralFine[];
   fees: AttorneyFee[];
+  customSeries: CustomSeries[];
+  responsible: ResponsibleInfo;
+  exportOptions: ExportOptions;
+  /** Converte valores anteriores a 07/1994 da moeda da época para Real */
+  convertHistoricalCurrency: boolean;
 }
 
 export interface MonthDetail {
-  month: string; // YYYY-MM
+  month: string;
   periodLabel: string;
   correctionIndex: CorrectionIndex;
-  correctionRate: number; // % aplicado no mês
-  correctionFactor: number; // acumulado até o mês
+  correctionRate: number;
+  correctionFactor: number;
   interestType: InterestType;
-  interestRate: number; // % aplicado no mês
-  compensatoryRate: number; // % aplicado no mês
+  interestRate: number;
+  compensatoryRate: number;
   correctedBalance: number;
   interestAccruedMonth: number;
+  weight: number;
   missingIndexWarning?: boolean;
 }
 
@@ -222,7 +276,12 @@ export interface ParcelResult {
   parcel: Parcel;
   regimeName: string;
   effectiveInterestStart: string;
+  /** Valor nominal, na moeda da data da parcela */
   originalAmount: number;
+  /** Símbolo da moeda da data (R$, CR$, Cz$...) */
+  originalCurrency: string;
+  /** Valor nominal convertido para Real (sem correção) */
+  amountInReais: number;
   correctionFactor: number;
   correctedAmount: number;
   correctionDelta: number;
@@ -230,7 +289,7 @@ export interface ParcelResult {
   interestAmount: number;
   compensatoryAmount: number;
   subtotal: number;
-  signedSubtotal: number; // negativo para abatimento
+  signedSubtotal: number;
   months: MonthDetail[];
   warnings: string[];
 }
@@ -269,6 +328,8 @@ export interface CalculationResult {
   abatimentosOriginal: number;
   abatimentosUpdated: number;
   condenacaoLiquida: number;
+  /** Saldo bruto (pode ser negativo quando abatimentos superam o débito) */
+  saldoBruto: number;
   finesResults: FineResult[];
   totalFines: number;
   feesResults: FeeResult[];
@@ -276,4 +337,6 @@ export interface CalculationResult {
   totalFeesExequente: number;
   grandTotalExecutado: number;
   warnings: string[];
+  /** Índice → competências sem valor publicado que entraram na conta como 0% */
+  missingIndices: Record<string, string[]>;
 }

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ClipboardPaste, Layers, Plus, Trash2, ArrowUpDown } from 'lucide-react';
+import { ClipboardPaste, FileUp, Layers, Plus, Trash2, ArrowUpDown } from 'lucide-react';
 import type {
   InterestStartMode,
   Parcel,
@@ -9,6 +9,9 @@ import type {
 } from '../types/calculator';
 import { generateBatchSeries, parseSpreadsheetPaste } from '../engine/batchParser';
 import { formatBRL, formatDateBR, formatFactor, formatPercent } from '../utils/format';
+import { parseMoney } from '../utils/parse';
+import { ImportWizard } from './ImportWizard';
+import { REAL_START } from '../engine/currency';
 
 interface Props {
   parcels: Parcel[];
@@ -16,6 +19,8 @@ interface Props {
   regimes: UpdateRegime[];
   defaultRegimeId: string;
   onChange: (parcels: Parcel[]) => void;
+  convertHistoricalCurrency: boolean;
+  onToggleCurrency: (v: boolean) => void;
 }
 
 const CATEGORY_LABELS: Record<ParcelCategory, string> = {
@@ -33,8 +38,11 @@ export const ParcelsTab: React.FC<Props> = ({
   regimes,
   defaultRegimeId,
   onChange,
+  convertHistoricalCurrency,
+  onToggleCurrency,
 }) => {
-  const [entryMode, setEntryMode] = useState<'INDIVIDUAL' | 'SERIES' | 'PASTE'>('INDIVIDUAL');
+  const [entryMode, setEntryMode] = useState<'INDIVIDUAL' | 'SERIES' | 'PASTE' | 'FILE'>('INDIVIDUAL');
+  const validRegime = (id: string) => (regimes.some((r) => r.id === id) ? id : defaultRegimeId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkRegimeId, setBulkRegimeId] = useState(defaultRegimeId);
 
@@ -45,6 +53,12 @@ export const ParcelsTab: React.FC<Props> = ({
   const [indAmount, setIndAmount] = useState('');
   const [indRegimeId, setIndRegimeId] = useState(defaultRegimeId);
   const [indInterestOverride, setIndInterestOverride] = useState<InterestStartMode | ''>('');
+  const [indCustomInterest, setIndCustomInterest] = useState('');
+
+  // File import form
+  const [fileCat, setFileCat] = useState<ParcelCategory>('PRINCIPAL');
+  const [fileRegimeId, setFileRegimeId] = useState(defaultRegimeId);
+  const [fileNegAsAbat, setFileNegAsAbat] = useState(true);
 
   // Series form
   const [serStart, setSerStart] = useState('2023-01-10');
@@ -75,8 +89,8 @@ export const ParcelsTab: React.FC<Props> = ({
 
   const addIndividual = (e: React.FormEvent) => {
     e.preventDefault();
-    const val = Number(indAmount.replace(/\./g, '').replace(',', '.'));
-    if (!indDate || !Number.isFinite(val) || val <= 0) return;
+    const val = parseMoney(indAmount);
+    if (!indDate || val === null || val <= 0) return;
     const next: Parcel = {
       id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       description:
@@ -84,8 +98,9 @@ export const ParcelsTab: React.FC<Props> = ({
       category: indCat,
       date: indDate,
       amount: val,
-      regimeId: indRegimeId || defaultRegimeId,
+      regimeId: validRegime(indRegimeId),
       interestStartOverride: indInterestOverride,
+      customInterestDate: indInterestOverride === 'CUSTOM' ? indCustomInterest : undefined,
     };
     onChange([...parcels, next]);
     setIndDesc('');
@@ -94,8 +109,8 @@ export const ParcelsTab: React.FC<Props> = ({
 
   const addSeries = (e: React.FormEvent) => {
     e.preventDefault();
-    const val = Number(serAmount.replace(/\./g, '').replace(',', '.'));
-    if (!serStart || !serEnd || !Number.isFinite(val) || val <= 0) return;
+    const val = parseMoney(serAmount);
+    if (!serStart || !serEnd || serStart > serEnd || val === null || val <= 0) return;
     const generated = generateBatchSeries({
       startDate: serStart,
       endDate: serEnd,
@@ -103,7 +118,7 @@ export const ParcelsTab: React.FC<Props> = ({
       amount: val,
       descriptionTemplate: serTemplate,
       category: serCat,
-      regimeId: serRegimeId || defaultRegimeId,
+      regimeId: validRegime(serRegimeId),
       includeThirteenth: serThirteenth,
       annualAdjustmentPercent: serAdj,
     });
@@ -120,7 +135,7 @@ export const ParcelsTab: React.FC<Props> = ({
       category: r.category,
       date: r.date,
       amount: r.amount,
-      regimeId: pasteRegimeId || defaultRegimeId,
+      regimeId: validRegime(pasteRegimeId),
     }));
     onChange([...parcels, ...created]);
     setPasteText('');
@@ -155,7 +170,7 @@ export const ParcelsTab: React.FC<Props> = ({
   const applyBulkRegime = () => {
     if (selectedIds.size === 0) return;
     onChange(
-      parcels.map((p) => (selectedIds.has(p.id) ? { ...p, regimeId: bulkRegimeId } : p))
+      parcels.map((p) => (selectedIds.has(p.id) ? { ...p, regimeId: validRegime(bulkRegimeId) } : p))
     );
   };
 
@@ -207,6 +222,14 @@ export const ParcelsTab: React.FC<Props> = ({
             <ClipboardPaste size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
             Lote – Colar da Planilha (Excel / CSV)
           </button>
+          <button
+            type="button"
+            className={`subtab ${entryMode === 'FILE' ? 'active' : ''}`}
+            onClick={() => setEntryMode('FILE')}
+          >
+            <FileUp size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
+            Importar Arquivo (Excel / PDF de cálculo)
+          </button>
         </div>
 
         {entryMode === 'INDIVIDUAL' && (
@@ -255,7 +278,7 @@ export const ParcelsTab: React.FC<Props> = ({
               <div className="field" style={{ gridColumn: 'span 2' }}>
                 <label>Regime de Correção e Juros</label>
                 <select
-                  value={indRegimeId}
+                  value={validRegime(indRegimeId)}
                   onChange={(e) => setIndRegimeId(e.target.value)}
                 >
                   {regimes.map((r) => (
@@ -278,8 +301,15 @@ export const ParcelsTab: React.FC<Props> = ({
                   <option value="CITACAO">Data da citação</option>
                   <option value="AJUIZAMENTO">Data do ajuizamento</option>
                   <option value="TRANSITO">Trânsito em julgado</option>
+                  <option value="CUSTOM">Data específica</option>
                 </select>
               </div>
+              {indInterestOverride === 'CUSTOM' && (
+                <div className="field">
+                  <label>Juros desde</label>
+                  <input type="date" value={indCustomInterest} onChange={(e) => setIndCustomInterest(e.target.value)} />
+                </div>
+              )}
               <div className="field" style={{ justifyContent: 'flex-end' }}>
                 <button type="submit" className="btn btn-primary" style={{ height: 37 }}>
                   <Plus size={15} /> Incluir Parcela
@@ -357,7 +387,7 @@ export const ParcelsTab: React.FC<Props> = ({
               <div className="field">
                 <label>Regime de Atualização</label>
                 <select
-                  value={serRegimeId}
+                  value={validRegime(serRegimeId)}
                   onChange={(e) => setSerRegimeId(e.target.value)}
                 >
                   {regimes.map((r) => (
@@ -422,7 +452,7 @@ export const ParcelsTab: React.FC<Props> = ({
               <div className="field">
                 <label>Regime de Atualização</label>
                 <select
-                  value={pasteRegimeId}
+                  value={validRegime(pasteRegimeId)}
                   onChange={(e) => setPasteRegimeId(e.target.value)}
                 >
                   {regimes.map((r) => (
@@ -471,7 +501,78 @@ export const ParcelsTab: React.FC<Props> = ({
             </div>
           </div>
         )}
+
+        {entryMode === 'FILE' && (
+          <ImportWizard
+            valueKind="MONEY"
+            valueLabel="valor original"
+            importLabel={(n) => `Importar ${n} parcela(s)`}
+            hint="Aceita planilhas (.xlsx, .xls, .ods, .csv) e PDFs com camada de texto (demonstrativos do PJe-Calc, de contadorias ou da parte contrária). As colunas de data, valor e descrição são detectadas automaticamente e podem ser ajustadas; confira a prévia antes de importar."
+            extraOptions={
+              <div className="grid-3">
+                <div className="field">
+                  <label>Categoria das parcelas importadas</label>
+                  <select value={fileCat} onChange={(e) => setFileCat(e.target.value as ParcelCategory)}>
+                    {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                      <option key={k} value={k}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Regime de Atualização</label>
+                  <select value={validRegime(fileRegimeId)} onChange={(e) => setFileRegimeId(e.target.value)}>
+                    {regimes.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <label className="checkbox-row" style={{ alignSelf: 'end', paddingBottom: 8 }}>
+                  <input type="checkbox" checked={fileNegAsAbat} onChange={(e) => setFileNegAsAbat(e.target.checked)} />
+                  <span>Valores negativos viram abatimento</span>
+                </label>
+              </div>
+            }
+            onImport={(rows) => {
+              const stamp = Date.now();
+              const created: Parcel[] = rows
+                .filter((r) => r.value !== 0)
+                .map((r, i) => {
+                  const cat: ParcelCategory = r.value < 0 && fileNegAsAbat ? 'ABATIMENTO' : fileCat;
+                  return {
+                    id: `p-${stamp}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+                    description: r.description || `${CATEGORY_LABELS[cat]} ${formatDateBR(r.date)}`,
+                    category: cat,
+                    date: r.date,
+                    amount: Math.abs(r.value),
+                    regimeId: validRegime(fileRegimeId),
+                  };
+                });
+              onChange([...parcels, ...created]);
+            }}
+          />
+        )}
       </div>
+
+      {parcels.some((p) => p.date && p.date < REAL_START) && (
+        <div className="notice-box">
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={convertHistoricalCurrency}
+              onChange={(e) => onToggleCurrency(e.target.checked)}
+            />
+            <span>
+              Há parcelas anteriores a 01/07/1994. Valores informados na moeda da época (Cr$, Cz$,
+              NCz$, CR$...) – converter automaticamente para Real pelas paridades oficiais. Desmarque
+              se os valores já estiverem expressos em R$.
+            </span>
+          </label>
+        </div>
+      )}
 
       {/* Lista de parcelas */}
       <div className="card">
@@ -481,7 +582,7 @@ export const ParcelsTab: React.FC<Props> = ({
             {selectedIds.size > 0 && (
               <>
                 <select
-                  value={bulkRegimeId}
+                  value={validRegime(bulkRegimeId)}
                   onChange={(e) => setBulkRegimeId(e.target.value)}
                   style={{
                     padding: '5px 8px',
@@ -567,9 +668,17 @@ export const ParcelsTab: React.FC<Props> = ({
                         />
                       </td>
                       <td>
-                        <span className={`pill ${isAbat ? 'pill-negative' : ''}`}>
-                          {CATEGORY_LABELS[p.category]}
-                        </span>
+                        <select
+                          value={p.category}
+                          onChange={(e) => updateParcel(p.id, { category: e.target.value as ParcelCategory })}
+                          className={`pill-select ${isAbat ? 'pill-negative' : ''}`}
+                        >
+                          {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                            <option key={k} value={k}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td>
                         <input
@@ -585,7 +694,7 @@ export const ParcelsTab: React.FC<Props> = ({
                       </td>
                       <td>
                         <select
-                          value={p.regimeId}
+                          value={validRegime(p.regimeId)}
                           onChange={(e) => updateParcel(p.id, { regimeId: e.target.value })}
                           style={{
                             border: '1px solid var(--dm-line)',
@@ -620,6 +729,11 @@ export const ParcelsTab: React.FC<Props> = ({
                             background: 'var(--dm-paper)',
                           }}
                         />
+                        {res && res.originalCurrency !== 'R$' && (
+                          <div className="field-hint" title={`Convertido para Real: ${formatBRL(res.amountInReais)}`}>
+                            {res.originalCurrency} → {formatBRL(res.amountInReais)}
+                          </div>
+                        )}
                       </td>
                       <td className="num">{res ? formatFactor(res.correctionFactor) : '–'}</td>
                       <td className="num">{res ? formatBRL(res.correctedAmount) : '–'}</td>

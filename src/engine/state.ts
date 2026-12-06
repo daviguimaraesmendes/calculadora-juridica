@@ -1,0 +1,265 @@
+import type {
+  CalculationState,
+  ExportOptions,
+  RegimePeriod,
+  ResponsibleInfo,
+  UpdateRegime,
+} from '../types/calculator';
+import { PRESET_REGIMES, cloneRegime } from './presets';
+import { todayISO } from '../utils/format';
+
+export const SCHEMA_VERSION = 2;
+const PROFILE_KEY = 'calc_jur_responsavel_padrao';
+
+export const EMPTY_RESPONSIBLE: ResponsibleInfo = {
+  name: '',
+  qualification: '',
+  registration: '',
+  organization: '',
+  email: '',
+  phone: '',
+  city: '',
+};
+
+export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', ExportOptions> = {
+  COMPLETO: {
+    showResponsible: true,
+    showResponsibleRegistration: true,
+    showResponsibleOrganization: true,
+    showResponsibleContact: true,
+    showSignatureBlock: true,
+    showTitle: true,
+    showProcessData: true,
+    showParties: true,
+    showPartyDocuments: true,
+    showNotes: true,
+    showRegimeDetails: true,
+    showMonthlyAudit: false,
+    showSourcesFooter: true,
+    showGeneratedAt: true,
+    headerText: '',
+  },
+  SEM_RESPONSAVEL: {
+    showResponsible: false,
+    showResponsibleRegistration: false,
+    showResponsibleOrganization: false,
+    showResponsibleContact: false,
+    showSignatureBlock: false,
+    showTitle: true,
+    showProcessData: true,
+    showParties: true,
+    showPartyDocuments: true,
+    showNotes: true,
+    showRegimeDetails: true,
+    showMonthlyAudit: false,
+    showSourcesFooter: true,
+    showGeneratedAt: true,
+    headerText: '',
+  },
+  ANONIMO: {
+    showResponsible: false,
+    showResponsibleRegistration: false,
+    showResponsibleOrganization: false,
+    showResponsibleContact: false,
+    showSignatureBlock: false,
+    showTitle: false,
+    showProcessData: false,
+    showParties: false,
+    showPartyDocuments: false,
+    showNotes: false,
+    showRegimeDetails: true,
+    showMonthlyAudit: false,
+    showSourcesFooter: true,
+    showGeneratedAt: false,
+    headerText: '',
+  },
+};
+
+export function loadResponsibleProfile(): ResponsibleInfo | null {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    if (!raw) return null;
+    return { ...EMPTY_RESPONSIBLE, ...JSON.parse(raw) };
+  } catch {
+    return null;
+  }
+}
+
+export function saveResponsibleProfile(info: ResponsibleInfo | null) {
+  try {
+    if (info) localStorage.setItem(PROFILE_KEY, JSON.stringify(info));
+    else localStorage.removeItem(PROFILE_KEY);
+  } catch {
+    // armazenamento indisponível
+  }
+}
+
+export function createInitialState(): CalculationState {
+  const civelRegime = cloneRegime(PRESET_REGIMES[0], 'reg-civel-padrao');
+  const custasRegime = cloneRegime(
+    PRESET_REGIMES.find((p) => p.id === 'preset-somente-correcao-inpc')!,
+    'reg-custas-inpc'
+  );
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    id: `calc-${Date.now()}`,
+    title: 'Novo Cálculo Jurídico',
+    updatedAt: new Date().toISOString(),
+    caseInfo: {
+      processNumber: '',
+      court: '',
+      phase: 'Cumprimento de Sentença',
+      baseDate: todayISO(),
+      filingDate: '',
+      citationDate: '',
+      judgmentDate: '',
+      finalityDate: '',
+      caseValue: 0,
+      caseValueDate: '',
+      notes: '',
+      parties: [
+        { id: 'party-1', name: '', document: '', role: 'EXEQUENTE' },
+        { id: 'party-2', name: '', document: '', role: 'EXECUTADO' },
+      ],
+    },
+    regimes: [civelRegime, custasRegime],
+    defaultRegimeId: civelRegime.id,
+    parcels: [],
+    fines: [
+      {
+        id: 'fine-523',
+        name: 'Multa do art. 523, § 1º, do CPC (10%)',
+        type: 'ART_523_CPC',
+        enabled: false,
+        rateOrAmount: 10,
+        base: 'CONDENACAO_LIQUIDA',
+      },
+    ],
+    fees: [
+      {
+        id: 'fee-conhecimento',
+        name: 'Honorários sucumbenciais – fase de conhecimento (10%)',
+        enabled: true,
+        mode: 'PERCENTAGE',
+        rateOrAmount: 10,
+        base: 'CONDENACAO_TOTAL',
+        splits: [{ id: 'sp-1', partyName: 'Executado', role: 'EXECUTADO', sharePercent: 100 }],
+      },
+    ],
+    customSeries: [],
+    responsible: loadResponsibleProfile() || { ...EMPTY_RESPONSIBLE },
+    exportOptions: { ...EXPORT_PRESETS.COMPLETO },
+    convertHistoricalCurrency: true,
+  };
+}
+
+function normalizePeriod(p: Partial<RegimePeriod>, idx: number): RegimePeriod {
+  return {
+    id: p.id || `per-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    label: p.label ?? '',
+    startDate: p.startDate ?? '',
+    endDate: p.endDate ?? '',
+    correctionIndex: p.correctionIndex || 'NONE',
+    fixedCorrectionRate: p.fixedCorrectionRate ?? 0,
+    fixedCorrectionUnit: p.fixedCorrectionUnit ?? 'MONTHLY',
+    ignoreDeflation: !!p.ignoreDeflation,
+    interestType: p.interestType || 'NONE',
+    fixedInterestRate: Number(p.fixedInterestRate) || 0,
+    interestPercentOfSeries: p.interestPercentOfSeries ?? 100,
+    interestCapitalization: p.interestCapitalization === 'COMPOUND' ? 'COMPOUND' : 'SIMPLE',
+    compensatoryRateMonthly: Number(p.compensatoryRateMonthly) || 0,
+    selicAccumulation: p.selicAccumulation === 'COMPOUND' ? 'COMPOUND' : 'SIMPLE',
+    selicBase: p.selicBase === 'CONSOLIDATED' ? 'CONSOLIDATED' : 'PRINCIPAL',
+    preInterestCorrection: p.preInterestCorrection ?? '',
+  };
+}
+
+function normalizeRegime(r: Partial<UpdateRegime>, idx: number): UpdateRegime {
+  const periods = Array.isArray(r.periods) && r.periods.length > 0 ? r.periods : [{}];
+  return {
+    id: r.id || `reg-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    name: r.name || `Regime ${idx + 1}`,
+    description: r.description || '',
+    proRataMode: r.proRataMode === 'PRO_RATA_DIE' ? 'PRO_RATA_DIE' : 'FULL_MONTH',
+    includeStartMonth: r.includeStartMonth ?? true,
+    includeEndMonth: r.includeEndMonth ?? false,
+    defaultInterestStart: r.defaultInterestStart || 'PARCEL_DATE',
+    customInterestDate: r.customInterestDate || '',
+    periods: periods.map((p, i) => normalizePeriod(p, i)),
+  };
+}
+
+/**
+ * Normaliza um estado vindo do localStorage, de um .json ou de um Gist (inclusive de versões
+ * antigas), preenchendo campos ausentes. Lança erro se o objeto não for um cálculo.
+ */
+export function normalizeState(raw: unknown): CalculationState {
+  if (!raw || typeof raw !== 'object') throw new Error('Arquivo de cálculo inválido.');
+  const s = raw as Partial<CalculationState>;
+  if (!s.caseInfo || typeof s.caseInfo !== 'object') {
+    throw new Error('Arquivo de cálculo inválido (sem dados do processo).');
+  }
+  const base = createInitialState();
+  const regimes =
+    Array.isArray(s.regimes) && s.regimes.length > 0
+      ? s.regimes.map((r, i) => normalizeRegime(r, i))
+      : base.regimes;
+  const defaultRegimeId = regimes.some((r) => r.id === s.defaultRegimeId)
+    ? (s.defaultRegimeId as string)
+    : regimes[0].id;
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    id: s.id || base.id,
+    title: s.title ?? base.title,
+    updatedAt: s.updatedAt || base.updatedAt,
+    caseInfo: {
+      ...base.caseInfo,
+      ...s.caseInfo,
+      parties: Array.isArray(s.caseInfo.parties) ? s.caseInfo.parties : base.caseInfo.parties,
+    },
+    regimes,
+    defaultRegimeId,
+    parcels: Array.isArray(s.parcels)
+      ? s.parcels.filter((p) => p && typeof p === 'object').map((p) => ({
+          ...p,
+          amount: Math.abs(Number(p.amount) || 0),
+          regimeId: p.regimeId || defaultRegimeId,
+        }))
+      : [],
+    fines: Array.isArray(s.fines) ? s.fines : [],
+    fees: Array.isArray(s.fees)
+      ? s.fees.map((f) => ({ ...f, splits: Array.isArray(f.splits) ? f.splits : [] }))
+      : [],
+    customSeries: Array.isArray(s.customSeries)
+      ? s.customSeries.map((c, i) => ({
+          id: c.id || `cs-${i}-${Math.random().toString(36).slice(2, 6)}`,
+          name: c.name || `Série ${i + 1}`,
+          description: c.description || '',
+          values: c.values && typeof c.values === 'object' ? c.values : {},
+        }))
+      : [],
+    responsible: { ...EMPTY_RESPONSIBLE, ...(s.responsible || {}) },
+    exportOptions: { ...EXPORT_PRESETS.COMPLETO, ...(s.exportOptions || {}) },
+    convertHistoricalCurrency: s.convertHistoricalCurrency ?? true,
+  };
+}
+
+/** Cópia do estado sem dados identificadores, para exportar o .json a terceiros. */
+export function stripIdentity(
+  state: CalculationState,
+  opts: { responsible: boolean; parties: boolean; process: boolean }
+): CalculationState {
+  const next: CalculationState = JSON.parse(JSON.stringify(state));
+  if (opts.responsible) next.responsible = { ...EMPTY_RESPONSIBLE };
+  if (opts.parties) {
+    next.caseInfo.parties = next.caseInfo.parties.map((p) => ({ ...p, name: '', document: '' }));
+  }
+  if (opts.process) {
+    next.caseInfo.processNumber = '';
+    next.caseInfo.court = '';
+    next.caseInfo.notes = '';
+    next.title = 'Cálculo';
+  }
+  return next;
+}

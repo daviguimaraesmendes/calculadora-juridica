@@ -1,16 +1,33 @@
-import React from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import type { CaseInfo, Party } from '../types/calculator';
+import React, { useState } from 'react';
+import { Plus, Save, Trash2, UserCheck } from 'lucide-react';
+import type { CaseInfo, Party, ResponsibleInfo } from '../types/calculator';
 import { maskCNJ } from '../utils/format';
+import {
+  EMPTY_RESPONSIBLE,
+  loadResponsibleProfile,
+  saveResponsibleProfile,
+} from '../engine/state';
 
 interface Props {
   title: string;
   onTitleChange: (v: string) => void;
   caseInfo: CaseInfo;
   onChange: (next: CaseInfo) => void;
+  responsible: ResponsibleInfo;
+  onResponsibleChange: (next: ResponsibleInfo) => void;
 }
 
-export const CaseInfoTab: React.FC<Props> = ({ title, onTitleChange, caseInfo, onChange }) => {
+export const CaseInfoTab: React.FC<Props> = ({
+  title,
+  onTitleChange,
+  caseInfo,
+  onChange,
+  responsible,
+  onResponsibleChange,
+}) => {
+  const [profileMsg, setProfileMsg] = useState('');
+  const hasProfile = !!loadResponsibleProfile();
+  const updResp = (patch: Partial<ResponsibleInfo>) => onResponsibleChange({ ...responsible, ...patch });
   const update = <K extends keyof CaseInfo>(key: K, value: CaseInfo[K]) => {
     onChange({ ...caseInfo, [key]: value });
   };
@@ -113,6 +130,17 @@ export const CaseInfoTab: React.FC<Props> = ({ title, onTitleChange, caseInfo, o
               placeholder="0,00"
             />
           </div>
+          {caseInfo.caseValue > 0 && (
+            <div className="field">
+              <label>Valor da causa atualizado desde</label>
+              <input
+                type="date"
+                value={caseInfo.caseValueDate}
+                onChange={(e) => update('caseValueDate', e.target.value)}
+              />
+              <span className="field-hint">Vazio = data do ajuizamento.</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -238,6 +266,89 @@ export const CaseInfoTab: React.FC<Props> = ({ title, onTitleChange, caseInfo, o
             ))}
           </div>
         )}
+      </div>
+
+      <div className="card">
+        <div className="card-title">
+          <span>Responsável pelo Cálculo</span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {hasProfile && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  const p = loadResponsibleProfile();
+                  if (p) onResponsibleChange(p);
+                }}
+              >
+                <UserCheck size={14} /> Usar meu perfil salvo
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                saveResponsibleProfile(responsible);
+                setProfileMsg('Perfil salvo neste navegador: será preenchido nos novos cálculos.');
+              }}
+            >
+              <Save size={14} /> Salvar como meu perfil
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={() => {
+                onResponsibleChange({ ...EMPTY_RESPONSIBLE });
+                setProfileMsg('Dados do responsável removidos deste cálculo.');
+              }}
+            >
+              <Trash2 size={14} /> Limpar
+            </button>
+          </div>
+        </div>
+        <p className="field-hint" style={{ marginTop: 0 }}>
+          Opcional. O que aparece no PDF/Excel baixado é definido em “Opções de exportação”, na aba
+          Demonstrativo: é possível baixar o cálculo sem nenhum dado do responsável.
+        </p>
+        <div className="grid-3">
+          <div className="field">
+            <label>Nome</label>
+            <input value={responsible.name} onChange={(e) => updResp({ name: e.target.value })} />
+          </div>
+          <div className="field">
+            <label>Qualificação</label>
+            <input
+              value={responsible.qualification}
+              onChange={(e) => updResp({ qualification: e.target.value })}
+              placeholder="Advogado(a), Contador(a), Perito(a) judicial..."
+            />
+          </div>
+          <div className="field">
+            <label>Registro profissional</label>
+            <input
+              value={responsible.registration}
+              onChange={(e) => updResp({ registration: e.target.value })}
+              placeholder="OAB/UF nº, CRC/UF nº..."
+            />
+          </div>
+          <div className="field">
+            <label>Escritório / Empresa / Órgão</label>
+            <input value={responsible.organization} onChange={(e) => updResp({ organization: e.target.value })} />
+          </div>
+          <div className="field">
+            <label>E-mail</label>
+            <input type="email" value={responsible.email} onChange={(e) => updResp({ email: e.target.value })} />
+          </div>
+          <div className="field">
+            <label>Telefone</label>
+            <input value={responsible.phone} onChange={(e) => updResp({ phone: e.target.value })} />
+          </div>
+          <div className="field">
+            <label>Local (para a data de assinatura)</label>
+            <input value={responsible.city} onChange={(e) => updResp({ city: e.target.value })} placeholder="Cidade/UF" />
+          </div>
+        </div>
+        {profileMsg && <div className="field-hint" style={{ marginTop: 8 }}>{profileMsg}</div>}
       </div>
 
       <div className="card">
