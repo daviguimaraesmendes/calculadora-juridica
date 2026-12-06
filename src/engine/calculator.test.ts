@@ -335,3 +335,89 @@ describe('multas e honorários sobre o valor da causa', () => {
     expect(res.feesResults[0].baseAmount).toBeCloseTo(principal + 300, 6);
   });
 });
+
+describe('abatimentos (pagamentos parciais)', () => {
+  const setup = (payAmount: number, method: 'PARALLEL' | 'ART_354', extra: any[] = []) => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.regimes = [
+      regime({ periods: [{ ...blankPeriod('p', 'x'), correctionIndex: 'NONE', interestType: 'FIXED_MONTHLY', fixedInterestRate: 1 }] }),
+    ];
+    st.defaultRegimeId = 'r';
+    st.fees = [];
+    st.fines = [];
+    st.paymentMethod = method;
+    st.parcels = [
+      { id: 'd', description: 'débito', category: 'PRINCIPAL', date: '2024-01-10', amount: 1000, regimeId: 'r' },
+      { id: 'p', description: 'pagamento', category: 'ABATIMENTO', date: '2024-03-10', amount: payAmount, regimeId: 'r' },
+      ...extra,
+    ];
+    return runCalculation(st, db);
+  };
+
+  it('em paralelo: atualiza o pagamento e deduz do saldo', () => {
+    const res = setup(15, 'PARALLEL');
+    expect(res.condenacaoLiquida).toBeCloseTo(1030 - 15 * 1.01, 8);
+  });
+
+  it('art. 354: pagamento menor que os juros vencidos só abate juros', () => {
+    const res = setup(15, 'ART_354');
+    // em 10/03: capital 1000 + juros 20; paga 15 de juros; restam 5 de juros + 1% de março sobre 1000
+    expect(res.condenacaoLiquida).toBeCloseTo(1015, 8);
+    expect(res.imputation[0].toInterest).toBeCloseTo(15, 8);
+    expect(res.imputation[0].toCapital).toBeCloseTo(0, 8);
+    expect(res.principalTotal).toBeCloseTo(1030, 8);
+  });
+
+  it('art. 354: excedente aos juros abate o capital', () => {
+    const res = setup(520, 'ART_354');
+    expect(res.imputation[0].toCapital).toBeCloseTo(500, 8);
+    expect(res.condenacaoLiquida).toBeCloseTo(505, 8);
+    expect(res.parcelResults[1].subtotal).toBeCloseTo(1030 - 505, 8);
+  });
+
+  it('art. 354: pagamento acima do débito vira crédito do devedor', () => {
+    const res = setup(2000, 'ART_354');
+    expect(res.imputation[0].excess).toBeCloseTo(980, 8);
+    expect(res.saldoBruto).toBeCloseTo(-980 * 1.01, 8);
+  });
+
+  it('art. 354: dívida que vence depois do pagamento não é alcançada', () => {
+    const res = setup(1500, 'ART_354', [
+      { id: 'e', description: 'posterior', category: 'PRINCIPAL', date: '2024-03-20', amount: 100, regimeId: 'r' },
+    ]);
+    // 1500 quita 1020 vencidos; excedente 480 vira crédito (atualizado 1% em março); a parcela de 20/03 segue íntegra
+    expect(res.imputation[0].excess).toBeCloseTo(480, 8);
+    expect(res.saldoBruto).toBeCloseTo(100 * 1.01 - 480 * 1.01, 8);
+  });
+});
+
+describe('imputação com SELIC englobada', () => {
+  it('SELIC acumulada é juros vencidos; o capital não passa a render sobre ela', () => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.regimes = [
+      regime({
+        periods: [
+          { ...blankPeriod('a', 'SELIC'), endDate: '2024-02-14', correctionIndex: 'SELIC', interestType: 'SELIC', preInterestCorrection: 'INPC' },
+          { ...blankPeriod('b', 'IPCA + 1%'), startDate: '2024-02-15', correctionIndex: 'IPCA', interestType: 'FIXED_MONTHLY', fixedInterestRate: 1 },
+        ],
+      }),
+    ];
+    st.defaultRegimeId = 'r';
+    st.fees = [];
+    st.fines = [];
+    st.paymentMethod = 'ART_354';
+    st.parcels = [
+      { id: 'd', description: 'débito', category: 'PRINCIPAL', date: '2024-01-10', amount: 1000, regimeId: 'r' },
+      { id: 'p', description: 'pagamento', category: 'ABATIMENTO', date: '2024-02-10', amount: 5, regimeId: 'r' },
+    ];
+    const res = runCalculation(st, db);
+    // em 10/02: capital 1000 (sem correção própria na faixa SELIC) e juros = SELIC de jan (1%) = 10
+    expect(res.imputation[0].dueCapital).toBeCloseTo(1000, 8);
+    expect(res.imputation[0].dueInterest).toBeCloseTo(10, 8);
+    // paga 5 de juros; restam 5 de juros (corrigidos por IPCA fev e mar) e capital 1000 com IPCA + 1% em fev e mar
+    const corr = 1.02 * 1.005;
+    expect(res.condenacaoLiquida).toBeCloseTo(5 * corr + 1000 * corr * (1 + 0.02), 6);
+  });
+});

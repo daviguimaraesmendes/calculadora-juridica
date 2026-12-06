@@ -1,4 +1,5 @@
 import React from 'react';
+import { NumberField } from './NumberField';
 import { Plus, Trash2 } from 'lucide-react';
 import type {
   AttorneyFee,
@@ -48,12 +49,11 @@ const CaseValueFields: React.FC<{
     <div className="case-value-box">
       <div className="field">
         <label>Valor da causa (R$)</label>
-        <input
-          type="number"
-          step="0.01"
-          min="0"
-          value={caseInfo.caseValue || ''}
-          onChange={(e) => onChangeCaseInfo({ ...caseInfo, caseValue: Number(e.target.value) || 0 })}
+        <NumberField
+          kind="money"
+          blankZero
+          value={caseInfo.caseValue}
+          onChange={(v) => onChangeCaseInfo({ ...caseInfo, caseValue: Math.abs(v) })}
           placeholder="0,00"
         />
       </div>
@@ -415,24 +415,18 @@ export const FinesFeesTab: React.FC<Props> = ({
                   <>
                     <div className="field">
                       <label>Valor Diário (R$)</label>
-                      <input
-                        type="number"
-                        step="0.01"
+                      <NumberField
+                        kind="money"
                         value={fine.rateOrAmount}
-                        onChange={(e) =>
-                          updateFine(fine.id, { rateOrAmount: Number(e.target.value) || 0 })
-                        }
+                        onChange={(v) => updateFine(fine.id, { rateOrAmount: Math.abs(v) })}
                       />
                     </div>
                     <div className="field">
                       <label>Nº de Dias</label>
-                      <input
-                        type="number"
-                        min="0"
+                      <NumberField
+                        kind="integer"
                         value={fine.days || 0}
-                        onChange={(e) =>
-                          updateFine(fine.id, { days: Number(e.target.value) || 0 })
-                        }
+                        onChange={(v) => updateFine(fine.id, { days: Math.max(0, v) })}
                       />
                     </div>
                   </>
@@ -458,13 +452,10 @@ export const FinesFeesTab: React.FC<Props> = ({
                     </div>
                     <div className="field">
                       <label>{fine.base === 'VALOR_FIXO' ? 'Valor Fixo (R$)' : 'Alíquota (%)'}</label>
-                      <input
-                        type="number"
-                        step="0.01"
+                      <NumberField
+                        kind={fine.base === 'VALOR_FIXO' ? 'money' : 'percent'}
                         value={fine.rateOrAmount}
-                        onChange={(e) =>
-                          updateFine(fine.id, { rateOrAmount: Number(e.target.value) || 0 })
-                        }
+                        onChange={(v) => updateFine(fine.id, { rateOrAmount: Math.abs(v) })}
                       />
                     </div>
                   </>
@@ -611,13 +602,10 @@ export const FinesFeesTab: React.FC<Props> = ({
                 </div>
                 <div className="field">
                   <label>{fee.mode === 'FIXED' ? 'Valor Certo (R$)' : 'Percentual (%)'}</label>
-                  <input
-                    type="number"
-                    step="0.01"
+                  <NumberField
+                    kind={fee.mode === 'FIXED' ? 'money' : 'percent'}
                     value={fee.rateOrAmount}
-                    onChange={(e) =>
-                      updateFee(fee.id, { rateOrAmount: Number(e.target.value) || 0 })
-                    }
+                    onChange={(v) => updateFee(fee.id, { rateOrAmount: Math.abs(v) })}
                   />
                 </div>
 
@@ -764,15 +752,12 @@ export const FinesFeesTab: React.FC<Props> = ({
                           fontSize: 12.5,
                         }}
                       />
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max="100"
+                      <NumberField
+                        kind="percent"
                         value={sp.sharePercent}
-                        onChange={(e) =>
+                        onChange={(v) =>
                           updateSplit(fee, sp.id, {
-                            sharePercent: Number(e.target.value) || 0,
+                            sharePercent: Math.min(100, Math.abs(v)),
                           })
                         }
                         style={{

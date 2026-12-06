@@ -19,6 +19,7 @@ import {
   describeCorrection,
   describeInterest,
   describeRegimeRules,
+  describePaymentMethod,
   exportCSV,
   exportXLSX,
   periodRange,
@@ -281,6 +282,11 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
               ))}
             </div>
           )}
+          {describePaymentMethod(state) && (
+            <div className="field-hint" style={{ marginBottom: 8 }}>
+              <strong>Dedução dos pagamentos parciais:</strong> {describePaymentMethod(state)}
+            </div>
+          )}
           {state.customSeries.length > 0 && (
             <div className="field-hint">
               Séries personalizadas:{' '}
@@ -319,7 +325,9 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
                 <tr><td>Ressarcimentos / Custas processuais atualizadas</td><td className="num">{formatBRL(result.custasTotal)}</td></tr>
               )}
               {result.abatimentosUpdated > 0 && (
-                <tr><td>(−) Abatimentos / Pagamentos parciais atualizados</td><td className="num">− {formatBRL(result.abatimentosUpdated)}</td></tr>
+                <tr><td>{result.paymentMethod === 'ART_354'
+                  ? '(−) Pagamentos parciais imputados na data (art. 354 do CC) – efeito na data-base'
+                  : '(−) Abatimentos / Pagamentos parciais atualizados'}</td><td className="num">− {formatBRL(result.abatimentosUpdated)}</td></tr>
               )}
               <tr>
                 <td><strong>Subtotal líquido da condenação</strong></td>
@@ -390,6 +398,9 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
                             <span className={`pill ${isAbat ? 'pill-negative' : ''}`} style={{ marginLeft: 6 }}>
                               {CATEGORY_LABELS[pr.parcel.category]}
                             </span>
+                          )}
+                          {isAbat && result.paymentMethod === 'ART_354' && pr.notes.length > 0 && (
+                            <div className="field-hint" style={{ marginTop: 2 }}>{pr.notes[0]}</div>
                           )}
                         </td>
                         <td style={{ fontSize: 12, color: 'var(--dm-text-soft)' }}>
@@ -483,6 +494,54 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
           </p>
         )}
       </div>
+
+      {result.imputation.length > 0 && (
+        <div className="card avoid-break">
+          <div className="card-title">{sec.parcels}.1. Imputação dos Pagamentos (arts. 354 e 355 do CC)</div>
+          <p className="field-hint" style={{ marginTop: 0 }}>
+            Débito vencido apurado na data de cada pagamento; o valor pago quita primeiro os juros vencidos e
+            depois o capital, das parcelas mais antigas para as mais recentes. Juros vencidos não pagos seguem
+            apenas com correção monetária.
+          </p>
+          <div className="table-wrap">
+            <table className="dm-table" style={{ fontSize: 12 }}>
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Pagamento</th>
+                  <th className="num">Valor pago</th>
+                  <th className="num">Capital vencido</th>
+                  <th className="num">Juros vencidos</th>
+                  <th className="num">Imputado em juros</th>
+                  <th className="num">Imputado em capital</th>
+                  <th className="num">Capital após</th>
+                  <th className="num">Juros após</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.imputation.map((r) => (
+                  <tr key={r.paymentId}>
+                    <td>{formatDateBR(r.date)}</td>
+                    <td>
+                      {r.description || 'Pagamento'}
+                      {r.excess > 0 && (
+                        <div className="field-hint">Excedente em favor do devedor: {formatBRL(r.excess)}</div>
+                      )}
+                    </td>
+                    <td className="num">{formatBRL(r.amount)}</td>
+                    <td className="num">{formatBRL(r.dueCapital)}</td>
+                    <td className="num">{formatBRL(r.dueInterest)}</td>
+                    <td className="num">{formatBRL(r.toInterest)}</td>
+                    <td className="num">{formatBRL(r.toCapital)}</td>
+                    <td className="num">{formatBRL(r.capitalAfter)}</td>
+                    <td className="num">{formatBRL(r.interestAfter)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {(result.finesResults.length > 0 || result.feesResults.length > 0) && (
         <div className="card">

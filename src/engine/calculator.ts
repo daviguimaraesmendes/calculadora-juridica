@@ -5,6 +5,7 @@ import type {
   CaseInfo,
   FeeResult,
   FineResult,
+  ImputationRow,
   IndicesDatabase,
   InterestStartMode,
   MonthDetail,
@@ -14,6 +15,7 @@ import type {
   UpdateRegime,
 } from '../types/calculator';
 import { currencyAt, divisorToReal, REAL_START } from './currency';
+import { imputePayments } from './imputation';
 import { getSeriesRate, makeSeriesContext, seriesLabel, type SeriesContext } from './series';
 
 /** Contexto compartilhado de um cálculo: séries + registro de lacunas de índice. */
@@ -190,6 +192,8 @@ function interestRateFor(
 
 export interface SingleAmountResult {
   correctionFactor: number;
+  /** Valor corrigido só pelos índices de correção (sem a SELIC englobada e sem juros) */
+  baseCorrected: number;
   correctedAmount: number;
   interestAmount: number;
   compensatoryAmount: number;
@@ -237,6 +241,7 @@ export function calculateSingleAmount(
 ): SingleAmountResult {
   const identity: SingleAmountResult = {
     correctionFactor: 1,
+    baseCorrected: amount,
     correctedAmount: amount,
     interestAmount: 0,
     compensatoryAmount: 0,
@@ -527,6 +532,7 @@ export function calculateSingleAmount(
 
   return {
     correctionFactor: amount !== 0 ? correctedAmount / amount : 1,
+    baseCorrected,
     correctedAmount,
     interestAmount,
     compensatoryAmount,
@@ -623,6 +629,42 @@ export function runCalculation(
       globalWarnings.push(
         `${pr.parcel.description || 'Parcela'}: data posterior à data-base (não atualizada).`
       );
+    }
+  }
+
+  // Imputação na data do pagamento (arts. 354 e 355 do CC): o efeito dos pagamentos na data-base
+  // substitui a soma dos pagamentos atualizados em paralelo
+  const paymentMethod = state.paymentMethod === 'ART_354' ? 'ART_354' : 'PARALLEL';
+  let imputation: ImputationRow[] = [];
+  const payments = parcelResults.filter((pr) => pr.parcel.category === 'ABATIMENTO');
+  if (paymentMethod === 'ART_354' && payments.length > 0 && baseDate) {
+    const debts = parcelResults.filter((pr) => pr.parcel.category !== 'ABATIMENTO');
+    const imp = imputePayments({
+      debts,
+      payments,
+      baseDate,
+      regimeOf: (pr) => regimeMap.get(pr.parcel.regimeId) || fallbackRegime,
+      ctx,
+    });
+    imputation = imp.rows;
+    abatimentosUpdated = principalTotal + custasTotal - imp.netDebt + imp.credit;
+    // Na tabela, cada pagamento mostra seu efeito na data-base, e não a atualização em paralelo
+    for (const pr of payments) {
+      const effect = imp.effectById.get(pr.parcel.id);
+      const row = imp.rows.find((r) => r.paymentId === pr.parcel.id);
+      if (effect === undefined || !row) continue;
+      pr.correctedAmount = effect;
+      pr.interestAmount = 0;
+      pr.compensatoryAmount = 0;
+      pr.totalInterestRatePercent = 0;
+      pr.subtotal = effect;
+      pr.signedSubtotal = -effect;
+      pr.correctionFactor = pr.amountInReais > 0 ? effect / pr.amountInReais : 1;
+      pr.correctionDelta = effect - pr.amountInReais;
+      pr.months = [];
+      pr.notes = [
+        `Imputado em ${fmtDate(row.date)} (art. 354 do CC): R$ ${fmtMoney(row.toInterest)} em juros vencidos e R$ ${fmtMoney(row.toCapital)} em capital${row.excess > 0 ? `; excedente de R$ ${fmtMoney(row.excess)} em favor do devedor` : ''}. Efeito na data-base: R$ ${fmtMoney(effect)}.`,
+      ];
     }
   }
 
@@ -857,6 +899,8 @@ export function runCalculation(
   return {
     baseDate,
     notes,
+    paymentMethod,
+    imputation,
     parcelResults,
     principalOriginal,
     principalCorrected,

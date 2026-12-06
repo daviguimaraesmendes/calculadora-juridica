@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { NumberField } from './NumberField';
 import { Plus, Save, Trash2, UserCheck } from 'lucide-react';
 import type { CaseInfo, Party, ResponsibleInfo } from '../types/calculator';
 import { maskCNJ } from '../utils/format';
@@ -121,12 +122,11 @@ export const CaseInfoTab: React.FC<Props> = ({
           </div>
           <div className="field">
             <label>Valor da Causa (opcional – base p/ honorários)</label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={caseInfo.caseValue || ''}
-              onChange={(e) => update('caseValue', Number(e.target.value) || 0)}
+            <NumberField
+              kind="money"
+              blankZero
+              value={caseInfo.caseValue}
+              onChange={(v) => update('caseValue', Math.abs(v))}
               placeholder="0,00"
             />
           </div>

@@ -30,6 +30,13 @@ function pct(n: number): string {
   return `${n.toLocaleString('pt-BR', { maximumFractionDigits: 4 })}%`;
 }
 
+export function describePaymentMethod(state: CalculationState): string | null {
+  if (!state.parcels.some((p) => p.category === 'ABATIMENTO')) return null;
+  return state.paymentMethod === 'ART_354'
+    ? 'Imputação na data de cada pagamento (arts. 354 e 355 do CC): primeiro nos juros vencidos, depois no capital, das parcelas mais antigas para as mais recentes; juros vencidos não pagos seguem só com correção monetária. Nas faixas de SELIC englobada, a SELIC acumulada é tratada como juros (art. 406 do CC).'
+    : 'Atualização em paralelo: débito e pagamentos atualizados até a data-base e os pagamentos atualizados subtraídos do total.';
+}
+
 const CAP_NOTE = ' – limitado à SELIC do período (se a soma de correção e juros a superar, aplica-se a SELIC)';
 
 export function describeCorrection(p: RegimePeriod, ctx: SeriesContext): string {
@@ -127,6 +134,7 @@ interface Sheets {
   parcels: Row[];
   summary: Row[];
   criteria: Row[];
+  imputation: Row[];
   audit: Row[];
 }
 
@@ -198,7 +206,12 @@ export function buildExportRows(
     ['Principal – corrigido', round(result.principalCorrected, 2)],
     ['Juros sobre o principal', round(result.principalInterest, 2)],
     ['Ressarcimentos / custas atualizados', round(result.custasTotal, 2)],
-    ['(−) Abatimentos atualizados', round(-result.abatimentosUpdated, 2)],
+    [
+      result.paymentMethod === 'ART_354'
+        ? '(−) Pagamentos imputados na data (art. 354 CC) – efeito na data-base'
+        : '(−) Abatimentos atualizados',
+      round(-result.abatimentosUpdated, 2),
+    ],
     ['Subtotal líquido da condenação', round(result.condenacaoLiquida, 2)],
   ];
   for (const f of result.finesResults) summary.push([`(+) ${f.fine.name} – ${f.detail}`, round(f.amount, 2)]);
@@ -232,6 +245,8 @@ export function buildExportRows(
     for (const n of result.notes) {
       criteria.push(['Teto pela SELIC', '', '', '', '', n]);
     }
+    const pm = describePaymentMethod(state);
+    if (pm) criteria.push(['Dedução dos pagamentos parciais', '', '', '', '', pm]);
   }
 
   const audit: Row[] = [['Parcela', 'Competência', 'Faixa', 'Índice', 'Var. mês (%)', 'Fator acumulado', 'Saldo corrigido', 'Juros', 'Taxa juros (%)', 'Juros no mês']];
@@ -253,7 +268,36 @@ export function buildExportRows(
       }
     }
   }
-  return { header, parcels, summary, criteria, audit };
+  const imputation: Row[] = [];
+  if (result.imputation.length > 0) {
+    imputation.push([
+      'Data',
+      'Pagamento',
+      'Valor pago',
+      'Capital vencido',
+      'Juros vencidos',
+      'Imputado em juros',
+      'Imputado em capital',
+      'Excedente (crédito do devedor)',
+      'Capital após',
+      'Juros após',
+    ]);
+    for (const r of result.imputation) {
+      imputation.push([
+        formatDateBR(r.date),
+        r.description,
+        round(r.amount, 2),
+        round(r.dueCapital, 2),
+        round(r.dueInterest, 2),
+        round(r.toInterest, 2),
+        round(r.toCapital, 2),
+        round(r.excess, 2),
+        round(r.capitalAfter, 2),
+        round(r.interestAfter, 2),
+      ]);
+    }
+  }
+  return { header, parcels, summary, criteria, audit, imputation };
 }
 
 function round(n: number, d: number): number {
@@ -272,6 +316,7 @@ export function exportCSV(state: CalculationState, result: CalculationResult, db
   const blocks: Row[][] = [s.header];
   if (s.criteria.length > 1) blocks.push([[]], [['CRITÉRIOS DE ATUALIZAÇÃO']], s.criteria);
   blocks.push([[]], [['RESUMO CONSOLIDADO']], s.summary, [[]], [['DEMONSTRAÇÃO – PARCELAS']], s.parcels);
+  if (s.imputation.length > 1) blocks.push([[]], [['IMPUTAÇÃO DOS PAGAMENTOS (ARTS. 354 E 355 DO CC)']], s.imputation);
   if (s.audit.length > 1) blocks.push([[]], [['AUDITORIA MÊS A MÊS']], s.audit);
   const csv = '﻿' + blocks.flat().map((r) => r.map(csvCell).join(';')).join('\n');
   downloadFile(`${exportSlug(state, state.exportOptions)}.csv`, csv, 'text/csv;charset=utf-8;');
@@ -303,6 +348,8 @@ export async function exportXLSX(state: CalculationState, result: CalculationRes
   resumo.push([], ['RESUMO CONSOLIDADO'], ...s.summary);
   addSheet('Resumo', resumo, [52, 30, 26, 44, 40, 60], [1], s.header.length + 1);
   addSheet('Parcelas', s.parcels, [12, 22, 36, 30, 12, 8, 16, 16, 12, 16, 10, 16, 16], [6, 7, 9, 11, 12]);
+  if (s.imputation.length > 1)
+    addSheet('Imputação', s.imputation, [12, 30, 14, 16, 16, 16, 16, 18, 16, 16], [2, 3, 4, 5, 6, 7, 8, 9]);
   if (s.audit.length > 1) addSheet('Auditoria', s.audit, [40, 11, 26, 24, 12, 14, 16, 22, 12, 14], [6, 9]);
   XLSX.writeFile(wb, `${exportSlug(state, state.exportOptions)}.xlsx`, { compression: true });
 }

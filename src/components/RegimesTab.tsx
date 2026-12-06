@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { NumberField } from './NumberField';
 import { Copy, Plus, Star, Trash2 } from 'lucide-react';
 import type {
   CustomSeries,
@@ -33,11 +34,6 @@ const INTEREST_LEADING = [
   { value: 'FIXED_MONTHLY', label: 'Taxa fixa (% ao mês)' },
   { value: 'FIXED_ANNUAL', label: 'Taxa fixa (% ao ano)' },
 ];
-
-const num = (v: string) => {
-  const n = Number(String(v).replace(',', '.'));
-  return Number.isFinite(n) ? n : 0;
-};
 
 export const RegimesTab: React.FC<Props> = ({
   regimes,
@@ -362,11 +358,10 @@ const PeriodEditor: React.FC<{
           <>
             <div className="field">
               <label>Taxa fixa de correção (%)</label>
-              <input
-                type="number"
-                step="0.0001"
+              <NumberField
+                kind="percent"
                 value={period.fixedCorrectionRate ?? 0}
-                onChange={(e) => onPatch({ fixedCorrectionRate: num(e.target.value) })}
+                onChange={(v) => onPatch({ fixedCorrectionRate: v })}
               />
             </div>
             <div className="field">
@@ -396,12 +391,10 @@ const PeriodEditor: React.FC<{
         {fixedInterest && (
           <div className="field">
             <label>Taxa de Juros ({period.interestType === 'FIXED_MONTHLY' ? '% a.m.' : '% a.a.'})</label>
-            <input
-              type="number"
-              step="0.0001"
-              min="0"
+            <NumberField
+              kind="percent"
               value={period.fixedInterestRate}
-              onChange={(e) => onPatch({ fixedInterestRate: num(e.target.value) })}
+              onChange={(v) => onPatch({ fixedInterestRate: Math.abs(v) })}
             />
           </div>
         )}
@@ -409,12 +402,10 @@ const PeriodEditor: React.FC<{
         {seriesInterest && (
           <div className="field">
             <label>Percentual da série aplicado (%)</label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
+            <NumberField
+              kind="percent"
               value={period.interestPercentOfSeries ?? 100}
-              onChange={(e) => onPatch({ interestPercentOfSeries: num(e.target.value) })}
+              onChange={(v) => onPatch({ interestPercentOfSeries: Math.abs(v) })}
             />
             <span className="field-hint">100 = integral; ex.: 70 para 70% da série.</span>
           </div>
@@ -436,12 +427,10 @@ const PeriodEditor: React.FC<{
         {!isSelic && (
           <div className="field">
             <label>Juros Compensatórios (% a.m. extra)</label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
+            <NumberField
+              kind="percent"
               value={period.compensatoryRateMonthly}
-              onChange={(e) => onPatch({ compensatoryRateMonthly: num(e.target.value) })}
+              onChange={(v) => onPatch({ compensatoryRateMonthly: Math.abs(v) })}
             />
           </div>
         )}

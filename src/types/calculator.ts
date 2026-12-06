@@ -257,6 +257,32 @@ export interface ExportOptions {
   headerText: string;
 }
 
+/**
+ * Dedução dos pagamentos parciais:
+ *  - PARALLEL: débito e pagamentos atualizados em paralelo até a data-base e subtraídos;
+ *  - ART_354: imputação na data de cada pagamento, primeiro nos juros vencidos e depois no capital
+ *    (arts. 354 e 355 do CC).
+ */
+export type PaymentMethod = 'PARALLEL' | 'ART_354';
+
+/** Linha do demonstrativo de imputação de um pagamento (método ART_354). */
+export interface ImputationRow {
+  paymentId: string;
+  date: string;
+  description: string;
+  amount: number;
+  /** Débito vencido na data do pagamento */
+  dueCapital: number;
+  dueInterest: number;
+  toInterest: number;
+  toCapital: number;
+  /** Valor pago acima do débito vencido (crédito do devedor) */
+  excess: number;
+  /** Saldo logo após o pagamento */
+  capitalAfter: number;
+  interestAfter: number;
+}
+
 export interface CalculationState {
   schemaVersion?: number;
   id: string;
@@ -273,6 +299,8 @@ export interface CalculationState {
   exportOptions: ExportOptions;
   /** Converte valores anteriores a 07/1994 da moeda da época para Real */
   convertHistoricalCurrency: boolean;
+  /** Método de dedução dos abatimentos / pagamentos parciais */
+  paymentMethod: PaymentMethod;
 }
 
 export interface MonthDetail {
@@ -348,6 +376,9 @@ export interface CalculationResult {
   abatimentosOriginal: number;
   abatimentosUpdated: number;
   condenacaoLiquida: number;
+  paymentMethod: PaymentMethod;
+  /** Demonstrativo da imputação (só no método ART_354) */
+  imputation: ImputationRow[];
   /** Saldo bruto (pode ser negativo quando abatimentos superam o débito) */
   saldoBruto: number;
   finesResults: FineResult[];

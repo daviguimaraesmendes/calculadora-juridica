@@ -150,6 +150,7 @@ export function createInitialState(): CalculationState {
     responsible: loadResponsibleProfile() || { ...EMPTY_RESPONSIBLE },
     exportOptions: { ...EXPORT_PRESETS.COMPLETO },
     convertHistoricalCurrency: true,
+    paymentMethod: 'PARALLEL',
   };
 }
 
@@ -243,6 +244,7 @@ export function normalizeState(raw: unknown): CalculationState {
     responsible: { ...EMPTY_RESPONSIBLE, ...(s.responsible || {}) },
     exportOptions: { ...EXPORT_PRESETS.COMPLETO, ...(s.exportOptions || {}) },
     convertHistoricalCurrency: s.convertHistoricalCurrency ?? true,
+    paymentMethod: s.paymentMethod === 'ART_354' ? 'ART_354' : 'PARALLEL',
   };
 }
 

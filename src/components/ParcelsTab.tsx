@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { NumberField } from './NumberField';
 import { ClipboardPaste, FileUp, Layers, Plus, Trash2, ArrowUpDown } from 'lucide-react';
 import type {
   InterestStartMode,
@@ -6,6 +7,7 @@ import type {
   ParcelCategory,
   ParcelResult,
   UpdateRegime,
+  PaymentMethod,
 } from '../types/calculator';
 import { generateBatchSeries, parseSpreadsheetPaste } from '../engine/batchParser';
 import { formatBRL, formatDateBR, formatFactor, formatPercent } from '../utils/format';
@@ -21,6 +23,8 @@ interface Props {
   onChange: (parcels: Parcel[]) => void;
   convertHistoricalCurrency: boolean;
   onToggleCurrency: (v: boolean) => void;
+  paymentMethod: PaymentMethod;
+  onPaymentMethod: (m: PaymentMethod) => void;
 }
 
 const CATEGORY_LABELS: Record<ParcelCategory, string> = {
@@ -40,6 +44,8 @@ export const ParcelsTab: React.FC<Props> = ({
   onChange,
   convertHistoricalCurrency,
   onToggleCurrency,
+  paymentMethod,
+  onPaymentMethod,
 }) => {
   const [entryMode, setEntryMode] = useState<'INDIVIDUAL' | 'SERIES' | 'PASTE' | 'FILE'>('INDIVIDUAL');
   const validRegime = (id: string) => (regimes.some((r) => r.id === id) ? id : defaultRegimeId);
@@ -399,13 +405,7 @@ export const ParcelsTab: React.FC<Props> = ({
               </div>
               <div className="field">
                 <label>Reajuste Anual da Série (%)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={serAdj}
-                  onChange={(e) => setSerAdj(Number(e.target.value) || 0)}
-                />
+                <NumberField kind="percent" value={serAdj} onChange={(v) => setSerAdj(v)} />
               </div>
             </div>
             <div
@@ -555,6 +555,46 @@ export const ParcelsTab: React.FC<Props> = ({
             }}
           />
         )}
+      </div>
+
+      {/* Método de dedução dos pagamentos parciais */}
+      <div className="card">
+        <div className="card-title">Dedução de abatimentos e pagamentos parciais</div>
+        <p className="field-hint" style={{ marginTop: 0 }}>
+          Lance pagamentos, restituições e valores a deduzir na categoria “Abatimento / Pagamento Parcial”.
+          {parcels.some((p) => p.category === 'ABATIMENTO')
+            ? ` Há ${parcels.filter((p) => p.category === 'ABATIMENTO').length} abatimento(s) lançado(s).`
+            : ''}
+        </p>
+        <div style={{ display: 'grid', gap: 8 }}>
+          <label className="checkbox-row" style={{ alignItems: 'flex-start' }}>
+            <input
+              type="radio"
+              name="payment-method"
+              checked={paymentMethod === 'PARALLEL'}
+              onChange={() => onPaymentMethod('PARALLEL')}
+            />
+            <span>
+              <strong>Atualização em paralelo</strong> – débito e pagamentos são atualizados até a data-base,
+              cada um pelo seu regime, e os pagamentos atualizados são subtraídos do total.
+            </span>
+          </label>
+          <label className="checkbox-row" style={{ alignItems: 'flex-start' }}>
+            <input
+              type="radio"
+              name="payment-method"
+              checked={paymentMethod === 'ART_354'}
+              onChange={() => onPaymentMethod('ART_354')}
+            />
+            <span>
+              <strong>Imputação na data do pagamento (arts. 354 e 355 do CC)</strong> – em cada pagamento,
+              apura-se o débito vencido; o valor quita primeiro os juros vencidos e depois o capital, das
+              dívidas mais antigas para as mais recentes. Juros vencidos e não pagos seguem só com correção;
+              o capital remanescente segue com correção e juros. Na SELIC englobada, a SELIC acumulada
+              conta como juros (art. 406 do CC). Excedente vira crédito do devedor.
+            </span>
+          </label>
+        </div>
       </div>
 
       {parcels.some((p) => p.date && p.date < REAL_START) && (
@@ -713,13 +753,10 @@ export const ParcelsTab: React.FC<Props> = ({
                         </select>
                       </td>
                       <td className="num">
-                        <input
-                          type="number"
-                          step="0.01"
+                        <NumberField
+                          kind="money"
                           value={p.amount}
-                          onChange={(e) =>
-                            updateParcel(p.id, { amount: Math.abs(Number(e.target.value) || 0) })
-                          }
+                          onChange={(v) => updateParcel(p.id, { amount: Math.abs(v) })}
                           style={{
                             width: 105,
                             textAlign: 'right',

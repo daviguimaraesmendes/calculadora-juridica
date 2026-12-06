@@ -273,6 +273,8 @@ export default function App() {
             onChange={(parcels) => setState((s) => ({ ...s, parcels }))}
             convertHistoricalCurrency={state.convertHistoricalCurrency}
             onToggleCurrency={(v) => setState((s) => ({ ...s, convertHistoricalCurrency: v }))}
+            paymentMethod={state.paymentMethod}
+            onPaymentMethod={(paymentMethod) => setState((s) => ({ ...s, paymentMethod }))}
           />
         )}
 
