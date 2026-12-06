@@ -197,6 +197,34 @@ export interface SingleAmountResult {
   subtotal: number;
   months: MonthDetail[];
   warnings: string[];
+  /** Notas de auditoria (ex.: comparação com o teto da SELIC) */
+  notes: string[];
+}
+
+/** Acumulador de uma faixa com teto pela SELIC (EC 136/2025). */
+interface CapTracker {
+  periodId: string;
+  label: string;
+  /** Fator de correção anterior à faixa (para reconstruir a auditoria) */
+  factorBefore: number;
+  selicBefore: number;
+  /** Fator de correção aplicado na parcela da faixa sujeita a juros */
+  corrIntFactor: number;
+  simple: number;
+  compound: number;
+  selicSum: number;
+  months: { idx: number; preFactor: number; selicRate: number }[];
+  firstYm: string;
+  lastYm: string;
+}
+
+function fmtPct(v: number): string {
+  return `${v.toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}%`;
+}
+
+function fmtYm(ym: string): string {
+  const [y, m] = ym.split('-');
+  return `${m}/${y}`;
 }
 
 export function calculateSingleAmount(
@@ -216,6 +244,7 @@ export function calculateSingleAmount(
     subtotal: amount,
     months: [],
     warnings: [],
+    notes: [],
   };
   if (!regime || !startDate || !endDate || startDate >= endDate || amount === 0) {
     if (!regime && amount !== 0) identity.warnings.push('Regime de atualização inexistente.');
@@ -242,6 +271,55 @@ export function calculateSingleAmount(
   let consolidatedSelic = false;
   let gapMonths = 0;
   let missingMonths = 0;
+  const notes: string[] = [];
+  let cap: CapTracker | null = null;
+
+  /**
+   * Fecha a faixa com teto: se correção + juros acumulados na faixa superarem a SELIC
+   * acumulada no mesmo intervalo, substitui-os pela SELIC (simples) e refaz a auditoria.
+   */
+  const closeCap = () => {
+    if (!cap) return;
+    const c = cap;
+    cap = null;
+    if (c.months.length === 0) return;
+    const pct = (c.corrIntFactor - 1 + c.simple + (c.compound - 1)) * 100;
+    const selicPct = c.selicSum * 100;
+    const range = c.firstYm === c.lastYm ? fmtYm(c.firstYm) : `${fmtYm(c.firstYm)} a ${fmtYm(c.lastYm)}`;
+    if (pct > selicPct + 1e-12) {
+      correctionFactor /= c.corrIntFactor;
+      simpleInterest -= c.simple;
+      compoundInterestFactor /= c.compound;
+      if (interestBeforeSelic === null) interestBeforeSelic = simpleInterest + (compoundInterestFactor - 1);
+      selicSimple += c.selicSum;
+      let cf = c.factorBefore;
+      let acc = c.selicBefore;
+      for (const m of c.months) {
+        cf *= m.preFactor;
+        acc += m.selicRate / 100;
+        const d = details[m.idx];
+        const f = cf * (1 + acc);
+        details[m.idx] = {
+          ...d,
+          periodLabel: `${d.periodLabel} → SELIC (teto)`,
+          correctionIndex: m.selicRate > 0 ? 'SELIC' : d.correctionIndex,
+          correctionRate: (m.preFactor - 1) * 100 + m.selicRate,
+          correctionFactor: f,
+          interestType: m.selicRate > 0 ? 'SELIC' : 'NONE',
+          interestRate: 0,
+          correctedBalance: amount * f,
+          interestAccruedMonth: 0,
+        };
+      }
+      notes.push(
+        `${c.label} (${range}): correção + juros somaram ${fmtPct(pct)}, acima da SELIC do período (${fmtPct(selicPct)}); aplicada a SELIC.`
+      );
+    } else {
+      notes.push(
+        `${c.label} (${range}): correção + juros somaram ${fmtPct(pct)}, dentro do teto da SELIC do período (${fmtPct(selicPct)}); mantidos os critérios da faixa.`
+      );
+    }
+  };
 
   for (const slot of slots) {
     // Peso da competência (fração do mês efetivamente decorrida)
@@ -271,12 +349,29 @@ export function calculateSingleAmount(
     }
 
     const period = findMatchingPeriod(regime.periods, slot.ym);
+    if (cap && (!period || period.id !== cap.periodId)) closeCap();
     if (!period) {
       gapMonths += 1;
       continue;
     }
 
     let missingWarn = false;
+    const capped = !!period.capBySelic && !isSelicPeriod(period);
+    if (capped && !cap) {
+      cap = {
+        periodId: period.id,
+        label: period.label || 'Faixa com teto pela SELIC',
+        factorBefore: correctionFactor,
+        selicBefore: selicSimple + (selicCompound - 1),
+        corrIntFactor: 1,
+        simple: 0,
+        compound: 1,
+        selicSum: 0,
+        months: [],
+        firstYm: slot.ym,
+        lastYm: slot.ym,
+      };
+    }
 
     if (isSelicPeriod(period)) {
       const pre = period.preInterestCorrection || '';
@@ -330,14 +425,20 @@ export function calculateSingleAmount(
 
     // 1) Correção monetária (capitalizada; pro rata exponencial)
     let corrRate = 0;
+    let corrEff = 0;
     if (period.correctionIndex && period.correctionIndex !== 'NONE') {
       const r = correctionRateFor(period.correctionIndex, period, slot.ym, ctx);
       if (r.missing) missingWarn = true;
       let eff = r.rate;
       if (period.ignoreDeflation && eff < 0) eff = 0;
+      corrEff = eff;
       const monthFactor = Math.pow(1 + eff / 100, weight);
       corrRate = (monthFactor - 1) * 100;
       correctionFactor *= monthFactor;
+      if (cap) {
+        // A comparação com a SELIC alcança só a fração do mês já sob juros
+        cap.corrIntFactor *= Math.pow(1 + eff / 100, interestWeight);
+      }
     }
 
     // 2) Juros moratórios (só a partir do termo inicial)
@@ -349,10 +450,31 @@ export function calculateSingleAmount(
         const f = Math.pow(1 + r.rate / 100, interestWeight);
         compoundInterestFactor *= f;
         intRate = (f - 1) * 100;
+        if (cap) cap.compound *= f;
       } else {
         intRate = r.rate * interestWeight;
         simpleInterest += intRate / 100;
+        if (cap) cap.simple += intRate / 100;
       }
+    }
+
+    if (cap) {
+      let selicRate = 0;
+      if (interestWeight > 0) {
+        const r = getSeriesRate('SELIC', slot.ym, ctx);
+        if (r.missing) {
+          noteMissing(ctx, 'SELIC', slot.ym);
+          missingWarn = true;
+        }
+        selicRate = r.rate * interestWeight;
+        cap.selicSum += selicRate / 100;
+      }
+      cap.months.push({
+        idx: details.length,
+        preFactor: Math.pow(1 + corrEff / 100, weight - interestWeight),
+        selicRate,
+      });
+      cap.lastYm = slot.ym;
     }
 
     // 3) Juros compensatórios (simples)
@@ -379,6 +501,8 @@ export function calculateSingleAmount(
       missingIndexWarning: missingWarn,
     });
   }
+
+  closeCap();
 
   const baseCorrected = amount * correctionFactor;
   const totalInterestDecimal = simpleInterest + (compoundInterestFactor - 1);
@@ -410,6 +534,7 @@ export function calculateSingleAmount(
     subtotal,
     months: details,
     warnings,
+    notes,
   };
 }
 
@@ -460,6 +585,7 @@ export function runCalculation(
       signedSubtotal: isAbatimento ? -calc.subtotal : calc.subtotal,
       months: calc.months,
       warnings,
+      notes: calc.notes,
     };
   });
 
@@ -508,6 +634,62 @@ export function runCalculation(
     );
   }
 
+  // Valor da causa atualizado desde o ajuizamento (ou data informada), pelo índice escolhido
+  const caseValueFrom = caseInfo.caseValueDate || caseInfo.filingDate;
+  const caseValueCache = new Map<string, { value: number; label: string }>();
+  const updatedCaseValue = (correction: string | undefined, owner: string) => {
+    const key = correction || '';
+    const cached = caseValueCache.get(key);
+    if (cached) return cached;
+    const nominal = caseInfo.caseValue || 0;
+    let out = { value: nominal, label: 'valor da causa' };
+    if (nominal <= 0) {
+      globalWarnings.push(`${owner}: valor da causa não informado (aba 1).`);
+    } else if (key === 'NONE') {
+      out = { value: nominal, label: 'valor da causa (sem correção)' };
+    } else if (!caseValueFrom) {
+      globalWarnings.push(`${owner}: informe a data do ajuizamento para atualizar o valor da causa.`);
+      out = { value: nominal, label: 'valor da causa (não atualizado – falta a data do ajuizamento)' };
+    } else {
+      const regime: UpdateRegime | undefined = key
+        ? {
+            id: '__valor_causa__',
+            name: 'Correção do valor da causa',
+            description: '',
+            proRataMode: fallbackRegime?.proRataMode || 'FULL_MONTH',
+            includeStartMonth: fallbackRegime?.includeStartMonth ?? true,
+            includeEndMonth: fallbackRegime?.includeEndMonth ?? false,
+            defaultInterestStart: 'PARCEL_DATE',
+            customInterestDate: '',
+            periods: [
+              {
+                id: 'vc',
+                label: 'Correção do valor da causa',
+                startDate: '',
+                endDate: '',
+                correctionIndex: key,
+                ignoreDeflation: false,
+                interestType: 'NONE',
+                fixedInterestRate: 0,
+                interestCapitalization: 'SIMPLE',
+                compensatoryRateMonthly: 0,
+              },
+            ],
+          }
+        : fallbackRegime;
+      // Só correção: termo inicial dos juros na data-base, para que nenhuma faixa acrescente juros
+      // (faixas SELIC com índice prévio usam esse índice; sem ele, a SELIC é o único fator)
+      const calc = calculateSingleAmount(nominal, caseValueFrom, baseDate, baseDate, regime, ctx);
+      const how = key ? seriesLabel(key, ctx) : `correção do regime padrão (${regime?.name || '–'}), sem juros`;
+      out = {
+        value: calc.correctedAmount,
+        label: `valor da causa de R$ ${fmtMoney(nominal)} atualizado desde ${fmtDate(caseValueFrom)} por ${how}`,
+      };
+    }
+    caseValueCache.set(key, out);
+    return out;
+  };
+
   const updateFixed = (value: number, fromDate: string | undefined, regimeId: string | undefined) => {
     if (!fromDate || !regimeId || !regimeMap.has(regimeId)) return null;
     return calculateSingleAmount(value, fromDate, baseDate, fromDate, regimeMap.get(regimeId), ctx);
@@ -540,7 +722,11 @@ export function runCalculation(
       }
       let baseAmount = principalTotal;
       let baseLabel = 'principal corrigido + juros';
-      if (fine.base === 'CONDENACAO_LIQUIDA') {
+      if (fine.base === 'VALOR_CAUSA') {
+        const vc = updatedCaseValue(fine.caseValueCorrection, fine.name);
+        baseAmount = vc.value;
+        baseLabel = vc.label;
+      } else if (fine.base === 'CONDENACAO_LIQUIDA') {
         baseAmount = condenacaoLiquida;
         baseLabel = 'saldo líquido após abatimentos';
       } else if (fine.base === 'APENAS_PRINCIPAL_CORRIGIDO') {
@@ -559,19 +745,10 @@ export function runCalculation(
     });
 
   const totalFines = finesResults.reduce((acc, f) => acc + f.amount, 0);
-
-  let updatedCaseValue = caseInfo.caseValue || 0;
-  const caseValueFrom = caseInfo.caseValueDate || caseInfo.filingDate;
-  if (updatedCaseValue > 0 && caseValueFrom && fallbackRegime) {
-    updatedCaseValue = calculateSingleAmount(
-      updatedCaseValue,
-      caseValueFrom,
-      baseDate,
-      caseValueFrom,
-      fallbackRegime,
-      ctx
-    ).correctedAmount;
-  }
+  // Multas marcadas para integrar a base dos honorários sobre a condenação
+  const finesInFeeBase = finesResults
+    .filter((f) => f.fine.includeInFeeBase)
+    .reduce((acc, f) => acc + f.amount, 0);
 
   const feesResults: FeeResult[] = fees
     .filter((f) => f.enabled)
@@ -590,6 +767,7 @@ export function runCalculation(
         }
       } else {
         let baseLabel = 'condenação (principal + juros)';
+        let addFines = true;
         switch (fee.base) {
           case 'CONDENACAO_LIQUIDA':
             baseAmount = condenacaoLiquida;
@@ -601,20 +779,29 @@ export function runCalculation(
             break;
           case 'CONDENACAO_MAIS_MULTAS':
             baseAmount = condenacaoLiquida + totalFines;
-            baseLabel = 'saldo líquido + multas processuais';
+            baseLabel = 'saldo líquido + todas as multas';
+            addFines = false;
             break;
           case 'APENAS_PRINCIPAL_CORRIGIDO':
             baseAmount = principalCorrected;
             baseLabel = 'principal corrigido (sem juros)';
+            addFines = false;
             break;
-          case 'VALOR_CAUSA':
-            baseAmount = updatedCaseValue;
-            baseLabel = 'valor da causa atualizado';
+          case 'VALOR_CAUSA': {
+            const vc = updatedCaseValue(fee.caseValueCorrection, fee.name);
+            baseAmount = vc.value;
+            baseLabel = vc.label;
+            addFines = false;
             break;
+          }
           case 'CONDENACAO_TOTAL':
           default:
             baseAmount = principalTotal;
             break;
+        }
+        if (addFines && finesInFeeBase > 0) {
+          baseAmount += finesInFeeBase;
+          baseLabel += ` + multas integrantes da base (R$ ${fmtMoney(finesInFeeBase)})`;
         }
         totalAmount = baseAmount * (fee.rateOrAmount / 100);
         detail = `${fmtNum(fee.rateOrAmount)}% sobre ${baseLabel}`;
@@ -644,6 +831,17 @@ export function runCalculation(
     }
   }
 
+  // Notas de critério (teto da SELIC): agrega por parcela, sem repetir texto idêntico
+  const notes: string[] = [];
+  for (const pr of parcelResults) {
+    for (const n of pr.notes) {
+      if (notes.length >= 40) break;
+      notes.push(`${pr.parcel.description || 'Parcela'} – ${n}`);
+    }
+  }
+  const totalNotes = parcelResults.reduce((acc, pr) => acc + pr.notes.length, 0);
+  if (totalNotes > notes.length) notes.push(`… e mais ${totalNotes - notes.length} nota(s) na auditoria das parcelas.`);
+
   const missingIndices: Record<string, string[]> = {};
   for (const [key, set] of ctx.missing) {
     missingIndices[seriesLabel(key, ctx)] = Array.from(set).sort();
@@ -658,6 +856,7 @@ export function runCalculation(
 
   return {
     baseDate,
+    notes,
     parcelResults,
     principalOriginal,
     principalCorrected,
@@ -685,6 +884,10 @@ export function runCalculation(
 function fmtDate(iso: string): string {
   const p = iso.split('-');
   return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso;
+}
+
+function fmtMoney(n: number): string {
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function fmtNum(n: number): string {

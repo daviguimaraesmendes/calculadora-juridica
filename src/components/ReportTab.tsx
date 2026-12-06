@@ -336,6 +336,13 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
                                 </tbody>
                               </table>
                             </div>
+                            {pr.notes.length > 0 && (
+                              <div className="field-hint" style={{ marginTop: 8 }}>
+                                {pr.notes.map((n, i) => (
+                                  <div key={i}>{n}</div>
+                                ))}
+                              </div>
+                            )}
                           </td>
                         </tr>
                       )}
@@ -480,6 +487,14 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
               </table>
             </div>
           ))}
+          {result.notes.length > 0 && (
+            <div className="field-hint" style={{ marginBottom: 8 }}>
+              <strong>Comparação com o teto da SELIC:</strong>
+              {result.notes.map((n, i) => (
+                <div key={i}>{n}</div>
+              ))}
+            </div>
+          )}
           {state.customSeries.length > 0 && (
             <div className="field-hint">
               Séries personalizadas:{' '}

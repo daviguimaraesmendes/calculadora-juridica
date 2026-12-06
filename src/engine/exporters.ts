@@ -30,7 +30,14 @@ function pct(n: number): string {
   return `${n.toLocaleString('pt-BR', { maximumFractionDigits: 4 })}%`;
 }
 
+const CAP_NOTE = ' – limitado à SELIC do período (se a soma de correção e juros a superar, aplica-se a SELIC)';
+
 export function describeCorrection(p: RegimePeriod, ctx: SeriesContext): string {
+  const capped = p.capBySelic && p.correctionIndex !== 'SELIC' && p.interestType !== 'SELIC';
+  return describeCorrectionBase(p, ctx) + (capped ? CAP_NOTE : '');
+}
+
+function describeCorrectionBase(p: RegimePeriod, ctx: SeriesContext): string {
   if (p.correctionIndex === 'SELIC' || p.interestType === 'SELIC') {
     const parts = [
       `SELIC englobada (${p.selicAccumulation === 'COMPOUND' ? 'acumulação composta' : 'acumulação simples'}`,
@@ -221,6 +228,9 @@ export function buildExportRows(
     }
     for (const cs of state.customSeries) {
       criteria.push(['Série personalizada', cs.name, '', cs.description, '', '']);
+    }
+    for (const n of result.notes) {
+      criteria.push(['Teto pela SELIC', '', '', '', '', n]);
     }
   }
 

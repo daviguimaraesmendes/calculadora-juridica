@@ -90,6 +90,11 @@ export interface RegimePeriod {
    * Vazio = SELIC integral desde a data da parcela.
    */
   preInterestCorrection?: CorrectionIndex;
+  /**
+   * Teto pela SELIC (EC 136/2025): se a correção + os juros acumulados na faixa superarem
+   * a SELIC acumulada no mesmo intervalo, aplica-se a SELIC (soma simples) em seu lugar.
+   */
+  capBySelic?: boolean;
 }
 
 export interface UpdateRegime {
@@ -133,6 +138,9 @@ export type FineType =
   | 'ART_523_CPC'
   | 'ART_81_MA_FE'
   | 'ART_774_ATO_ATENTATORIO'
+  | 'ART_77_DIGNIDADE'
+  | 'EMBARGOS_PROTELATORIOS'
+  | 'AGRAVO_INTERNO'
   | 'CONTRATUAL'
   | 'ASTREINTES'
   | 'CUSTOM';
@@ -142,6 +150,7 @@ export type FineBase =
   | 'CONDENACAO_LIQUIDA'
   | 'APENAS_PRINCIPAL_CORRIGIDO'
   | 'CONDENACAO_MAIS_CUSTAS'
+  | 'VALOR_CAUSA'
   | 'VALOR_FIXO';
 
 export interface ProceduralFine {
@@ -154,6 +163,13 @@ export interface ProceduralFine {
   base: FineBase;
   updateFromDate?: string;
   regimeId?: string;
+  /**
+   * Base VALOR_CAUSA: índice de correção do valor da causa desde o ajuizamento.
+   * '' = regime padrão do cálculo; 'NONE' = sem correção; chave de série oficial ou 'custom:<id>'.
+   */
+  caseValueCorrection?: string;
+  /** Se true, o valor da multa soma-se à base dos honorários percentuais sobre a condenação */
+  includeInFeeBase?: boolean;
 }
 
 export type FeeMode = 'PERCENTAGE' | 'FIXED';
@@ -183,6 +199,8 @@ export interface AttorneyFee {
   base: FeeBase;
   updateFromDate?: string;
   regimeId?: string;
+  /** Base VALOR_CAUSA: índice de correção do valor da causa (mesma convenção das multas) */
+  caseValueCorrection?: string;
   splits: FeeSplit[];
 }
 
@@ -292,6 +310,8 @@ export interface ParcelResult {
   signedSubtotal: number;
   months: MonthDetail[];
   warnings: string[];
+  /** Notas de auditoria (comparação com o teto da SELIC etc.) */
+  notes: string[];
 }
 
 export interface FineResult {
@@ -337,6 +357,8 @@ export interface CalculationResult {
   totalFeesExequente: number;
   grandTotalExecutado: number;
   warnings: string[];
+  /** Notas de critério agregadas (ex.: aplicação do teto da SELIC) */
+  notes: string[];
   /** Índice → competências sem valor publicado que entraram na conta como 0% */
   missingIndices: Record<string, string[]>;
 }

@@ -489,6 +489,12 @@ const PeriodEditor: React.FC<{
             <span>Zerar meses com índice negativo (não aplicar deflação)</span>
           </label>
         )}
+        {!isSelic && (
+          <label className="checkbox-row" title="Compara, no intervalo da faixa, correção + juros acumulados com a SELIC acumulada; se superarem, aplica-se a SELIC (EC 136/2025).">
+            <input type="checkbox" checked={!!period.capBySelic} onChange={(e) => onPatch({ capBySelic: e.target.checked })} />
+            <span>Limitar à SELIC do período (o que for menor – EC 136/2025)</span>
+          </label>
+        )}
         {isSelic && (
           <span className="field-hint">
             SELIC englobada: correção e juros pela mesma taxa nesta faixa, sem cumulação com outro índice.

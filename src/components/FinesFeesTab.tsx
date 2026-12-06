@@ -2,6 +2,9 @@ import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type {
   AttorneyFee,
+  CaseInfo,
+  CustomSeries,
+  IndicesDatabase,
   FeeBase,
   FeeMode,
   FeeResult,
@@ -13,6 +16,8 @@ import type {
   UpdateRegime,
 } from '../types/calculator';
 import { formatBRL } from '../utils/format';
+import { makeSeriesContext, type SeriesContext } from '../engine/series';
+import { SeriesSelect } from './SeriesSelect';
 
 interface Props {
   fines: ProceduralFine[];
@@ -23,7 +28,67 @@ interface Props {
   defaultRegimeId: string;
   onChangeFines: (fines: ProceduralFine[]) => void;
   onChangeFees: (fees: AttorneyFee[]) => void;
+  caseInfo: CaseInfo;
+  onChangeCaseInfo: (next: CaseInfo) => void;
+  db: IndicesDatabase | null;
+  customSeries: CustomSeries[];
 }
+
+/** Campos do valor da causa exigidos quando a base é o valor da causa atualizado. */
+const CaseValueFields: React.FC<{
+  caseInfo: CaseInfo;
+  onChangeCaseInfo: (next: CaseInfo) => void;
+  correction: string;
+  onCorrection: (v: string) => void;
+  ctx: SeriesContext;
+  regimeName: string;
+}> = ({ caseInfo, onChangeCaseInfo, correction, onCorrection, ctx, regimeName }) => {
+  const from = caseInfo.caseValueDate || caseInfo.filingDate;
+  return (
+    <div className="case-value-box">
+      <div className="field">
+        <label>Valor da causa (R$)</label>
+        <input
+          type="number"
+          step="0.01"
+          min="0"
+          value={caseInfo.caseValue || ''}
+          onChange={(e) => onChangeCaseInfo({ ...caseInfo, caseValue: Number(e.target.value) || 0 })}
+          placeholder="0,00"
+        />
+      </div>
+      <div className="field">
+        <label>Data do ajuizamento</label>
+        <input
+          type="date"
+          value={caseInfo.filingDate}
+          onChange={(e) => onChangeCaseInfo({ ...caseInfo, filingDate: e.target.value })}
+        />
+        {caseInfo.caseValueDate && caseInfo.caseValueDate !== caseInfo.filingDate && (
+          <span className="field-hint">Atualização a partir de {caseInfo.caseValueDate.split('-').reverse().join('/')} (definida na aba 1).</span>
+        )}
+      </div>
+      <div className="field" style={{ gridColumn: 'span 2' }}>
+        <label>Correção monetária do valor da causa</label>
+        <SeriesSelect
+          value={correction}
+          onChange={onCorrection}
+          ctx={ctx}
+          kinds={['correction', 'selic', 'interest']}
+          leading={[
+            { value: '', label: `Regime padrão do cálculo (${regimeName})` },
+            { value: 'NONE', label: 'Sem correção (valor nominal)' },
+          ]}
+        />
+      </div>
+      {(!caseInfo.caseValue || !from) && (
+        <div className="field-hint" style={{ gridColumn: '1 / -1', color: 'var(--dm-accent-strong)' }}>
+          Informe o valor da causa e a data do ajuizamento para que a base seja atualizada.
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const FinesFeesTab: React.FC<Props> = ({
   fines,
@@ -34,8 +99,15 @@ export const FinesFeesTab: React.FC<Props> = ({
   defaultRegimeId,
   onChangeFines,
   onChangeFees,
+  caseInfo,
+  onChangeCaseInfo,
+  db,
+  customSeries,
 }) => {
-  const addFinePreset = (preset: 'ART_523' | 'ART_81' | 'ART_774' | 'ASTREINTES' | 'CUSTOM') => {
+  const ctx = React.useMemo(() => makeSeriesContext(db, customSeries), [db, customSeries]);
+  const defaultRegimeName = regimes.find((r) => r.id === defaultRegimeId)?.name || '–';
+  type FinePreset = 'ART_523' | 'ART_81' | 'ART_774' | 'ART_77' | 'EMBARGOS' | 'AGRAVO' | 'ASTREINTES' | 'CUSTOM';
+  const addFinePreset = (preset: FinePreset) => {
     const id = `fine-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const presets: Record<typeof preset, ProceduralFine> = {
       ART_523: {
@@ -52,7 +124,35 @@ export const FinesFeesTab: React.FC<Props> = ({
         type: 'ART_81_MA_FE',
         enabled: true,
         rateOrAmount: 5,
-        base: 'CONDENACAO_TOTAL',
+        base: 'VALOR_CAUSA',
+        caseValueCorrection: '',
+      },
+      ART_77: {
+        id,
+        name: 'Multa por ato atentatório à dignidade da justiça (art. 77, § 2º, CPC)',
+        type: 'ART_77_DIGNIDADE',
+        enabled: true,
+        rateOrAmount: 10,
+        base: 'VALOR_CAUSA',
+        caseValueCorrection: '',
+      },
+      EMBARGOS: {
+        id,
+        name: 'Multa por embargos de declaração protelatórios (art. 1.026, § 2º, CPC)',
+        type: 'EMBARGOS_PROTELATORIOS',
+        enabled: true,
+        rateOrAmount: 2,
+        base: 'VALOR_CAUSA',
+        caseValueCorrection: '',
+      },
+      AGRAVO: {
+        id,
+        name: 'Multa em agravo interno (art. 1.021, § 4º, CPC)',
+        type: 'AGRAVO_INTERNO',
+        enabled: true,
+        rateOrAmount: 1,
+        base: 'VALOR_CAUSA',
+        caseValueCorrection: '',
       },
       ART_774: {
         id,
@@ -234,6 +334,18 @@ export const FinesFeesTab: React.FC<Props> = ({
           <button type="button" className="btn btn-sm" onClick={() => addFinePreset('ART_81')}>
             <Plus size={13} /> Má-fé (Art. 81)
           </button>
+          <button type="button" className="btn btn-sm" onClick={() => addFinePreset('ART_77')}>
+            <Plus size={13} /> Art. 77, § 2º
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => addFinePreset('ART_774')}>
+            <Plus size={13} /> Art. 774
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => addFinePreset('EMBARGOS')}>
+            <Plus size={13} /> Embargos protelatórios
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => addFinePreset('AGRAVO')}>
+            <Plus size={13} /> Agravo interno
+          </button>
           <button type="button" className="btn btn-sm" onClick={() => addFinePreset('ASTREINTES')}>
             <Plus size={13} /> Astreintes
           </button>
@@ -290,6 +402,9 @@ export const FinesFeesTab: React.FC<Props> = ({
                     <option value="ART_523_CPC">Art. 523, § 1º, CPC</option>
                     <option value="ART_81_MA_FE">Litigância de má-fé (Art. 81)</option>
                     <option value="ART_774_ATO_ATENTATORIO">Ato atentatório (Art. 774)</option>
+                    <option value="ART_77_DIGNIDADE">Ato atentatório (Art. 77, § 2º)</option>
+                    <option value="EMBARGOS_PROTELATORIOS">Embargos protelatórios (Art. 1.026, § 2º)</option>
+                    <option value="AGRAVO_INTERNO">Agravo interno (Art. 1.021, § 4º)</option>
                     <option value="ASTREINTES">Astreintes (multa diária)</option>
                     <option value="CONTRATUAL">Multa contratual</option>
                     <option value="CUSTOM">Outra</option>
@@ -337,6 +452,7 @@ export const FinesFeesTab: React.FC<Props> = ({
                         <option value="APENAS_PRINCIPAL_CORRIGIDO">
                           Apenas Principal corrigido (sem juros)
                         </option>
+                        <option value="VALOR_CAUSA">Valor da causa atualizado (desde o ajuizamento)</option>
                         <option value="VALOR_FIXO">Valor fixo (R$)</option>
                       </select>
                     </div>
@@ -379,6 +495,29 @@ export const FinesFeesTab: React.FC<Props> = ({
                     </div>
                   </>
                 )}
+              </div>
+
+              {fine.base === 'VALOR_CAUSA' && fine.type !== 'ASTREINTES' && (
+                <CaseValueFields
+                  caseInfo={caseInfo}
+                  onChangeCaseInfo={onChangeCaseInfo}
+                  correction={fine.caseValueCorrection ?? ''}
+                  onCorrection={(v) => updateFine(fine.id, { caseValueCorrection: v })}
+                  ctx={ctx}
+                  regimeName={defaultRegimeName}
+                />
+              )}
+
+              <div style={{ marginTop: 12, display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={!!fine.includeInFeeBase}
+                    onChange={(e) => updateFine(fine.id, { includeInFeeBase: e.target.checked })}
+                  />
+                  <span>Integra a base de cálculo dos honorários sucumbenciais</span>
+                </label>
+                {res && <span className="field-hint">{res.detail} · base {formatBRL(res.baseAmount)}</span>}
               </div>
             </div>
           );
@@ -499,15 +638,19 @@ export const FinesFeesTab: React.FC<Props> = ({
                         Condenação + Ressarcimentos / Custas
                       </option>
                       <option value="CONDENACAO_MAIS_MULTAS">
-                        Saldo líquido + Multas processuais
+                        Saldo líquido + todas as multas
                       </option>
                       <option value="APENAS_PRINCIPAL_CORRIGIDO">
                         Apenas Principal corrigido (sem juros)
                       </option>
                       <option value="VALOR_CAUSA">
-                        Valor da causa atualizado (informado na aba Identificação)
+                        Valor da causa atualizado (desde o ajuizamento)
                       </option>
                     </select>
+                    {!['CONDENACAO_MAIS_MULTAS', 'APENAS_PRINCIPAL_CORRIGIDO', 'VALOR_CAUSA'].includes(fee.base) &&
+                      fines.some((f) => f.enabled && f.includeInFeeBase) && (
+                        <span className="field-hint">Somam-se à base as multas marcadas como integrantes da base dos honorários.</span>
+                      )}
                   </div>
                 ) : (
                   <>
@@ -535,6 +678,22 @@ export const FinesFeesTab: React.FC<Props> = ({
                   </>
                 )}
               </div>
+
+              {fee.mode === 'PERCENTAGE' && fee.base === 'VALOR_CAUSA' && (
+                <CaseValueFields
+                  caseInfo={caseInfo}
+                  onChangeCaseInfo={onChangeCaseInfo}
+                  correction={fee.caseValueCorrection ?? ''}
+                  onCorrection={(v) => updateFee(fee.id, { caseValueCorrection: v })}
+                  ctx={ctx}
+                  regimeName={defaultRegimeName}
+                />
+              )}
+              {res && fee.mode === 'PERCENTAGE' && (
+                <div className="field-hint" style={{ marginTop: 8 }}>
+                  {res.detail} · base {formatBRL(res.baseAmount)}
+                </div>
+              )}
 
               {/* Rateio entre partes */}
               <div

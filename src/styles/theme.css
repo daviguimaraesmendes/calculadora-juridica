@@ -551,6 +551,24 @@ table.dm-table tr:hover td {
   display: none;
 }
 
+/* Valor da causa nas multas/honorários */
+.case-value-box {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px dashed var(--dm-line);
+  border-radius: 8px;
+  background: var(--dm-paper-tint);
+}
+
+@media (max-width: 900px) {
+  .case-value-box {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* Demonstrativo */
 .report-kicker {
   font-size: 11px;

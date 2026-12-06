@@ -170,6 +170,7 @@ function normalizePeriod(p: Partial<RegimePeriod>, idx: number): RegimePeriod {
     compensatoryRateMonthly: Number(p.compensatoryRateMonthly) || 0,
     selicAccumulation: p.selicAccumulation === 'COMPOUND' ? 'COMPOUND' : 'SIMPLE',
     selicBase: p.selicBase === 'CONSOLIDATED' ? 'CONSOLIDATED' : 'PRINCIPAL',
+    capBySelic: p.capBySelic === true,
     preInterestCorrection: p.preInterestCorrection ?? '',
   };
 }

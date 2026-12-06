@@ -224,3 +224,114 @@ describe('parsers', () => {
     expect(r['2024-02']).toBeCloseTo(1, 6);
   });
 });
+
+describe('teto pela SELIC (EC 136/2025)', () => {
+  const capRegime = regime({
+    periods: [
+      {
+        ...blankPeriod('p', 'EC 136'),
+        correctionIndex: 'IPCA',
+        interestType: 'FIXED_ANNUAL',
+        fixedInterestRate: 2,
+        capBySelic: true,
+      },
+    ],
+  });
+
+  it('mantém IPCA + 2% a.a. quando a soma fica abaixo da SELIC', () => {
+    const lowIpca: IndicesDatabase = {
+      ...db,
+      series: { ...db.series, IPCA: { '2024-01': 0.2, '2024-02': 0.2, '2024-03': 0.2 } },
+    };
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', capRegime, makeCalcContext(lowIpca, []));
+    const corr = 1000 * 1.002 ** 3;
+    expect(r.subtotal).toBeCloseTo(corr + corr * (2 / 12 / 100) * 3, 6);
+    expect(r.notes[0]).toContain('mantidos');
+  });
+
+  it('aplica a SELIC quando IPCA + 2% a.a. a supera', () => {
+    // IPCA jan–mar = 1 + 2 + 0,5 = 3,5% (> SELIC 3%)
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', capRegime, makeCalcContext(db, []));
+    expect(r.subtotal).toBeCloseTo(1030, 6);
+    expect(r.interestAmount).toBeCloseTo(0, 8);
+    expect(r.months.every((m) => m.correctionIndex === 'SELIC')).toBe(true);
+    expect(r.notes[0]).toContain('aplicada a SELIC');
+  });
+
+  it('compara só o período da faixa e preserva a faixa anterior', () => {
+    const reg = regime({
+      periods: [
+        { ...blankPeriod('a', 'antes'), endDate: '2024-02-09', correctionIndex: 'INPC', interestType: 'NONE' },
+        { ...capRegime.periods[0], id: 'b', startDate: '2024-02-10' },
+      ],
+    });
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', reg, makeCalcContext(db, []));
+    // jan por INPC (0,5%); fev–mar: IPCA 2,5% + juros 0,33% > SELIC 2% → SELIC sobre o principal corrigido
+    expect(r.subtotal).toBeCloseTo(1005 * 1.02, 6);
+  });
+});
+
+describe('multas e honorários sobre o valor da causa', () => {
+  const base = () => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.caseInfo.caseValue = 10000;
+    st.caseInfo.filingDate = '2024-01-10';
+    st.regimes = [ipcaOnly];
+    st.defaultRegimeId = 'r';
+    st.parcels = [{ id: 'x', description: 'p', category: 'PRINCIPAL', date: '2024-01-10', amount: 1000, regimeId: 'r' }];
+    st.fees = [];
+    return st;
+  };
+
+  it('atualiza o valor da causa pelo índice escolhido desde o ajuizamento', () => {
+    const st = base();
+    st.fines = [
+      { id: 'f', name: 'Má-fé', type: 'ART_81_MA_FE', enabled: true, rateOrAmount: 5, base: 'VALOR_CAUSA', caseValueCorrection: 'INPC' },
+    ];
+    const res = runCalculation(st, db);
+    expect(res.finesResults[0].baseAmount).toBeCloseTo(10000 * 1.005 ** 3, 6);
+    expect(res.finesResults[0].amount).toBeCloseTo(10000 * 1.005 ** 3 * 0.05, 6);
+  });
+
+  it('sem correção mantém o valor nominal', () => {
+    const st = base();
+    st.fines = [
+      { id: 'f', name: 'Má-fé', type: 'ART_81_MA_FE', enabled: true, rateOrAmount: 5, base: 'VALOR_CAUSA', caseValueCorrection: 'NONE' },
+    ];
+    expect(runCalculation(st, db).finesResults[0].amount).toBeCloseTo(500, 8);
+  });
+
+  it('regime padrão corrige sem acrescentar juros', () => {
+    const st = base();
+    st.regimes = [
+      regime({ periods: [{ ...blankPeriod('p', 'x'), correctionIndex: 'IPCA', interestType: 'FIXED_MONTHLY', fixedInterestRate: 1 }] }),
+    ];
+    st.fines = [
+      { id: 'f', name: 'Má-fé', type: 'ART_81_MA_FE', enabled: true, rateOrAmount: 10, base: 'VALOR_CAUSA', caseValueCorrection: '' },
+    ];
+    expect(runCalculation(st, db).finesResults[0].baseAmount).toBeCloseTo(10000 * 1.01 * 1.02 * 1.005, 6);
+  });
+
+  it('multa marcada integra a base dos honorários sobre a condenação', () => {
+    const st = base();
+    st.fines = [
+      { id: 'f', name: 'Multa', type: 'CUSTOM', enabled: true, rateOrAmount: 300, base: 'VALOR_FIXO', includeInFeeBase: true },
+      { id: 'g', name: 'Outra', type: 'CUSTOM', enabled: true, rateOrAmount: 200, base: 'VALOR_FIXO' },
+    ];
+    st.fees = [
+      {
+        id: 'h',
+        name: 'Sucumbência',
+        enabled: true,
+        mode: 'PERCENTAGE',
+        rateOrAmount: 10,
+        base: 'CONDENACAO_TOTAL',
+        splits: [{ id: 's', partyName: 'Executado', role: 'EXECUTADO', sharePercent: 100 }],
+      },
+    ];
+    const res = runCalculation(st, db);
+    const principal = res.principalTotal;
+    expect(res.feesResults[0].baseAmount).toBeCloseTo(principal + 300, 6);
+  });
+});

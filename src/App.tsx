@@ -286,6 +286,10 @@ export default function App() {
             defaultRegimeId={state.defaultRegimeId}
             onChangeFines={(fines) => setState((s) => ({ ...s, fines }))}
             onChangeFees={(fees) => setState((s) => ({ ...s, fees }))}
+            caseInfo={state.caseInfo}
+            onChangeCaseInfo={(caseInfo) => setState((s) => ({ ...s, caseInfo }))}
+            db={db}
+            customSeries={state.customSeries}
           />
         )}
 
