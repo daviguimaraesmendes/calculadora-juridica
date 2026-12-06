@@ -551,6 +551,46 @@ table.dm-table tr:hover td {
   display: none;
 }
 
+/* Identificador do cálculo */
+.report-calc-id {
+  font-size: 12px;
+  margin: 2px 0 10px;
+  color: var(--dm-text);
+}
+
+.report-calc-link {
+  color: var(--dm-text-soft);
+  word-break: break-all;
+}
+
+.calc-id-code {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--dm-ink);
+}
+
+.calc-id-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.calc-id-chip .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dm-line);
+}
+
+.calc-id-chip .dot.saved {
+  background: var(--dm-ink-soft);
+}
+
+.calc-id-chip .dot.dirty {
+  background: var(--dm-accent);
+}
+
 /* Valor da causa nas multas/honorários */
 .case-value-box {
   display: grid;

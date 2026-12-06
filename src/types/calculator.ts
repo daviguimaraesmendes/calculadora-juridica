@@ -253,6 +253,8 @@ export interface ExportOptions {
   showMonthlyAudit: boolean;
   showSourcesFooter: boolean;
   showGeneratedAt: boolean;
+  /** Identificador do cálculo e link para reabri-lo (só sai se o cálculo estiver salvo na nuvem) */
+  showCalcId: boolean;
   /** Texto livre de cabeçalho (ex.: "Cálculo apresentado pela parte exequente") */
   headerText: string;
 }
@@ -273,6 +275,11 @@ export interface CalculationState {
   exportOptions: ExportOptions;
   /** Converte valores anteriores a 07/1994 da moeda da época para Real */
   convertHistoricalCurrency: boolean;
+  /** Identificador para reabrir o cálculo (XXXX-XXXX-XXXX-XXXX); também é a chave da cópia cifrada */
+  calcId: string;
+  /** Último salvamento na nuvem (ISO) e impressão digital do conteúdo salvo */
+  cloudSavedAt?: string;
+  cloudSavedHash?: string;
 }
 
 export interface MonthDetail {

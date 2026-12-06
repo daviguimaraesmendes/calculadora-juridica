@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, Download, RefreshCw, Upload, X } from 'lucide-react';
+import { Cloud, Copy, Download, FolderOpen, KeyRound, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { calcLink, loadRecents, type RecentCalc } from '../utils/cloudCalc';
 import type { CalculationState, IndicesDatabase } from '../types/calculator';
 import {
   getSavedGitHubToken,
@@ -18,6 +19,11 @@ interface Props {
   db: IndicesDatabase | null;
   onImportState: (next: CalculationState) => void;
   onClose: () => void;
+  cloudStatus?: 'NEVER' | 'SAVED' | 'DIRTY';
+  onSaveCloud?: () => Promise<void>;
+  onOpenCloud?: (idOrLink: string) => Promise<void>;
+  onDuplicate?: () => void;
+  onDeleteCloud?: () => Promise<boolean>;
 }
 
 export const CloudIndicesModal: React.FC<Props> = ({
@@ -26,7 +32,41 @@ export const CloudIndicesModal: React.FC<Props> = ({
   db,
   onImportState,
   onClose,
+  cloudStatus = 'NEVER',
+  onSaveCloud,
+  onOpenCloud,
+  onDuplicate,
+  onDeleteCloud,
 }) => {
+  const [openText, setOpenText] = useState('');
+  const [idStatus, setIdStatus] = useState('');
+  const [idBusy, setIdBusy] = useState(false);
+  const [recents, setRecents] = useState<RecentCalc[]>(() => loadRecents());
+  const [showToken, setShowToken] = useState(false);
+
+  const idAction = async (fn: () => Promise<string | void>) => {
+    setIdBusy(true);
+    setIdStatus('');
+    try {
+      const msg = await fn();
+      if (msg) setIdStatus(msg);
+    } catch (e: any) {
+      setIdStatus(e.message || 'Falha na operação.');
+    } finally {
+      setIdBusy(false);
+      setRecents(loadRecents());
+    }
+  };
+
+  const copyLink = async () => {
+    const link = calcLink(state.calcId);
+    try {
+      await navigator.clipboard.writeText(link);
+      setIdStatus('Link copiado.');
+    } catch {
+      setIdStatus(link);
+    }
+  };
   const [token, setToken] = useState(getSavedGitHubToken());
   const [gists, setGists] = useState<SavedGistItem[]>([]);
   const [activeGistId, setActiveGistId] = useState<string>('');
@@ -37,7 +77,7 @@ export const CloudIndicesModal: React.FC<Props> = ({
   const [stripProcess, setStripProcess] = useState(false);
   const [viewKey, setViewKey] = useState('');
 
-  const refreshGists = async (tok: string) => {
+  const refreshGists = async (tok: string, silent = false) => {
     if (!tok.trim()) return;
     setLoading(true);
     setStatus('');
@@ -45,7 +85,7 @@ export const CloudIndicesModal: React.FC<Props> = ({
       const items = await listSavedGists(tok.trim());
       setGists(items);
     } catch (e: any) {
-      setStatus(e.message || 'Erro ao listar Gists.');
+      if (!silent) setStatus(e.message || 'Erro ao listar Gists.');
     } finally {
       setLoading(false);
     }
@@ -53,14 +93,14 @@ export const CloudIndicesModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (mode === 'CLOUD' && token) {
-      refreshGists(token);
+      refreshGists(token, true);
     }
   }, [mode]);
 
   const handleSaveToken = () => {
     setSavedGitHubToken(token);
-    setStatus('Token salvo apenas no navegador deste computador.');
-    refreshGists(token);
+    setIdStatus(token.trim() ? 'Token salvo apenas no navegador deste computador.' : 'Token removido deste navegador.');
+    refreshGists(token, true);
   };
 
   const handleSaveGist = async (updateExisting: boolean) => {
@@ -135,7 +175,7 @@ export const CloudIndicesModal: React.FC<Props> = ({
         <div className="card-title" style={{ marginBottom: 16 }}>
           <span>
             {mode === 'CLOUD'
-              ? 'Salvar / Sincronizar Cálculos (JSON e GitHub Gist Privado)'
+              ? 'Identificador, nuvem e arquivos do cálculo'
               : 'Índices Oficiais Carregados (BCB SGS e IBGE)'}
           </span>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
@@ -145,6 +185,161 @@ export const CloudIndicesModal: React.FC<Props> = ({
 
         {mode === 'CLOUD' ? (
           <div>
+            <div className="card" style={{ marginBottom: 16 }}>
+              <div className="card-title">Identificador do cálculo</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+                <span className="calc-id-code" style={{ fontSize: 20 }}>{state.calcId}</span>
+                <span className="field-hint">
+                  {cloudStatus === 'SAVED'
+                    ? `Salvo na nuvem em ${new Date(state.cloudSavedAt!).toLocaleString('pt-BR')}.`
+                    : cloudStatus === 'DIRTY'
+                      ? `Alterações posteriores ao salvamento de ${new Date(state.cloudSavedAt!).toLocaleString('pt-BR')} ainda não salvas.`
+                      : 'Ainda não salvo na nuvem.'}
+                </span>
+              </div>
+              <p className="field-hint" style={{ marginTop: 0, marginBottom: 12 }}>
+                Cada cálculo novo recebe um identificador. Salvo na nuvem, ele reabre o cálculo em qualquer
+                computador, por qualquer pessoa que o tenha (inclusive o juízo, pelo link impresso no
+                demonstrativo), sem login. A cópia fica cifrada no GitHub e só pode ser lida com o identificador.
+              </p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={idBusy || !token || !onSaveCloud}
+                  onClick={() => idAction(async () => {
+                    await onSaveCloud!();
+                    return 'Cálculo salvo na nuvem.';
+                  })}
+                >
+                  <Cloud size={15} /> {cloudStatus === 'NEVER' ? 'Salvar na nuvem' : 'Salvar alterações na nuvem'}
+                </button>
+                <button type="button" className="btn" disabled={cloudStatus === 'NEVER'} onClick={copyLink}>
+                  <Copy size={14} /> Copiar link
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    if (window.confirm('Criar uma cópia deste cálculo com novo identificador? O original permanece salvo como está.')) {
+                      onDuplicate?.();
+                      setIdStatus('Cópia criada com novo identificador (ainda não salva na nuvem).');
+                    }
+                  }}
+                >
+                  Duplicar com novo identificador
+                </button>
+                {cloudStatus !== 'NEVER' && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={idBusy || !token}
+                    onClick={() => {
+                      if (!window.confirm(`Remover da nuvem o cálculo ${state.calcId}? O link e o identificador deixarão de abri-lo. A cópia neste navegador continua.`)) return;
+                      idAction(async () => ((await onDeleteCloud?.()) ? 'Removido da nuvem.' : 'Não havia cópia na nuvem.'));
+                    }}
+                  >
+                    <Trash2 size={14} /> Remover da nuvem
+                  </button>
+                )}
+              </div>
+              {!token && (
+                <div className="field-hint" style={{ marginBottom: 12 }}>
+                  Para salvar, configure abaixo o token do GitHub com permissão de escrita (só o titular do
+                  repositório grava; qualquer pessoa abre pelo identificador).
+                </div>
+              )}
+
+              <div className="field" style={{ marginBottom: 8 }}>
+                <label>Abrir cálculo por identificador ou link</label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    value={openText}
+                    onChange={(e) => setOpenText(e.target.value)}
+                    placeholder="XXXX-XXXX-XXXX-XXXX ou link"
+                    style={{ flex: 1 }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && openText.trim()) idAction(async () => onOpenCloud?.(openText.trim()));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={idBusy || !openText.trim()}
+                    onClick={() => idAction(async () => onOpenCloud?.(openText.trim()))}
+                  >
+                    <FolderOpen size={14} /> Abrir
+                  </button>
+                </div>
+              </div>
+
+              {idStatus && <div className="notice-box">{idStatus}</div>}
+
+              {recents.length > 0 && (
+                <div className="table-wrap" style={{ marginTop: 8 }}>
+                  <table className="dm-table" style={{ fontSize: 12 }}>
+                    <thead>
+                      <tr>
+                        <th>Identificador</th>
+                        <th>Cálculo</th>
+                        <th>Processo</th>
+                        <th>Último uso neste navegador</th>
+                        <th style={{ width: 70 }}></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recents.map((r) => (
+                        <tr key={r.id}>
+                          <td className="calc-id-code">{r.id}</td>
+                          <td>{r.title || '–'}</td>
+                          <td>{r.process || '–'}</td>
+                          <td>{new Date(r.at).toLocaleString('pt-BR')}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={idBusy || r.id === state.calcId}
+                              onClick={() => idAction(async () => onOpenCloud?.(r.id))}
+                            >
+                              Abrir
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div style={{ marginTop: 12 }}>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowToken(!showToken)}>
+                  <KeyRound size={13} /> {token ? 'Token do GitHub configurado – alterar' : 'Configurar token do GitHub'}
+                </button>
+                {showToken && (
+                  <div style={{ marginTop: 10 }}>
+                    <p className="field-hint" style={{ marginTop: 0 }}>
+                      GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens:
+                      acesso só ao repositório <code>calculadora-juridica</code>, permissão{' '}
+                      <code>Contents: Read and write</code> (e, se quiser usar também os Gists abaixo,{' '}
+                      <code>Gists: Read and write</code> em Account permissions). O token fica apenas neste navegador.
+                    </p>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        type="password"
+                        value={token}
+                        onChange={(e) => setToken(e.target.value)}
+                        placeholder="github_pat_..."
+                        style={{ flex: 1 }}
+                      />
+                      <button type="button" className="btn" onClick={handleSaveToken}>
+                        Salvar token
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
             <div className="card" style={{ marginBottom: 16 }}>
               <div className="card-title">Arquivo Local (.json – ideal para pasta do processo no iCloud)</div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -179,32 +374,10 @@ export const CloudIndicesModal: React.FC<Props> = ({
             </div>
 
             <div className="card">
-              <div className="card-title">Sincronização na Nuvem – GitHub Gist Privado</div>
+              <div className="card-title">Alternativa – Gist privado da sua conta GitHub</div>
               <p className="field-hint" style={{ marginTop: 0, marginBottom: 12 }}>
-                Permite salvar e abrir cálculos de qualquer computador usando Gists privados da sua
-                própria conta GitHub. O token fica armazenado apenas no navegador local. Crie um
-                token clássico em GitHub → Settings → Developer settings → Personal access tokens
-                marcando apenas o escopo <code>gist</code>.
+                Cópia em texto aberto num Gist privado da sua conta (usa o mesmo token, com permissão de Gists).
               </p>
-
-              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-                <input
-                  type="password"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder="ghp_... (Token GitHub com escopo gist)"
-                  style={{
-                    flex: 1,
-                    padding: '8px 10px',
-                    borderRadius: 7,
-                    border: '1px solid var(--dm-line)',
-                    background: 'var(--dm-paper)',
-                  }}
-                />
-                <button type="button" className="btn" onClick={handleSaveToken}>
-                  Conectar
-                </button>
-              </div>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
                 <button

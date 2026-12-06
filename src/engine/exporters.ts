@@ -8,6 +8,13 @@ import type {
 } from '../types/calculator';
 import { makeSeriesContext, seriesLabel, type SeriesContext } from './series';
 import { downloadFile, formatDateBR, formatYMBR } from '../utils/format';
+import { calcLink, contentHash } from '../utils/cloudCalc';
+
+/** O identificador só sai se a versão na nuvem for idêntica à que está sendo exportada. */
+export function printableCalcId(state: CalculationState): string | null {
+  if (!state.exportOptions.showCalcId || !state.calcId || !state.cloudSavedAt) return null;
+  return contentHash(state) === state.cloudSavedHash ? state.calcId : null;
+}
 
 export const CATEGORY_LABELS: Record<string, string> = {
   PRINCIPAL: 'Principal',
@@ -148,6 +155,11 @@ export function buildExportRows(
   const header: Row[] = [];
   if (opts.headerText) header.push([opts.headerText]);
   header.push(['DEMONSTRATIVO DISCRIMINADO E ATUALIZADO DO DÉBITO']);
+  const cid = printableCalcId(state);
+  if (cid) {
+    header.push(['Identificador do cálculo', cid]);
+    header.push(['Reabrir o cálculo em', calcLink(cid)]);
+  }
   if (opts.showTitle && state.title) header.push(['Cálculo', state.title]);
   if (opts.showProcessData) {
     if (ci.processNumber) header.push(['Processo', ci.processNumber]);

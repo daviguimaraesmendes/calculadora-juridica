@@ -7,6 +7,7 @@ import type {
 } from '../types/calculator';
 import { PRESET_REGIMES, cloneRegime } from './presets';
 import { todayISO } from '../utils/format';
+import { generateCalcId, normalizeCalcId } from '../utils/cloudCalc';
 
 export const SCHEMA_VERSION = 2;
 const PROFILE_KEY = 'calc_jur_responsavel_padrao';
@@ -37,6 +38,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showMonthlyAudit: false,
     showSourcesFooter: true,
     showGeneratedAt: true,
+    showCalcId: true,
     headerText: '',
   },
   SEM_RESPONSAVEL: {
@@ -54,6 +56,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showMonthlyAudit: false,
     showSourcesFooter: true,
     showGeneratedAt: true,
+    showCalcId: true,
     headerText: '',
   },
   ANONIMO: {
@@ -71,6 +74,8 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showMonthlyAudit: false,
     showSourcesFooter: true,
     showGeneratedAt: false,
+    // O identificador abre a cópia integral (com responsável e partes): fora do modo anônimo
+    showCalcId: false,
     headerText: '',
   },
 };
@@ -150,6 +155,7 @@ export function createInitialState(): CalculationState {
     responsible: loadResponsibleProfile() || { ...EMPTY_RESPONSIBLE },
     exportOptions: { ...EXPORT_PRESETS.COMPLETO },
     convertHistoricalCurrency: true,
+    calcId: generateCalcId(),
   };
 }
 
@@ -243,7 +249,15 @@ export function normalizeState(raw: unknown): CalculationState {
     responsible: { ...EMPTY_RESPONSIBLE, ...(s.responsible || {}) },
     exportOptions: { ...EXPORT_PRESETS.COMPLETO, ...(s.exportOptions || {}) },
     convertHistoricalCurrency: s.convertHistoricalCurrency ?? true,
+    calcId: normalizeCalcId(s.calcId || '') || base.calcId,
+    cloudSavedAt: typeof s.cloudSavedAt === 'string' ? s.cloudSavedAt : undefined,
+    cloudSavedHash: typeof s.cloudSavedHash === 'string' ? s.cloudSavedHash : undefined,
   };
+}
+
+/** Mesmo conteúdo, novo identificador (cópia independente, ainda não salva na nuvem). */
+export function duplicateWithNewId(state: CalculationState): CalculationState {
+  return { ...state, calcId: generateCalcId(), cloudSavedAt: undefined, cloudSavedHash: undefined };
 }
 
 /** Cópia do estado sem dados identificadores, para exportar o .json a terceiros. */
@@ -252,6 +266,12 @@ export function stripIdentity(
   opts: { responsible: boolean; parties: boolean; process: boolean }
 ): CalculationState {
   const next: CalculationState = JSON.parse(JSON.stringify(state));
+  // Cópia depurada não leva o identificador, que abriria a versão integral salva na nuvem
+  if (opts.responsible || opts.parties || opts.process) {
+    next.calcId = '';
+    delete next.cloudSavedAt;
+    delete next.cloudSavedHash;
+  }
   if (opts.responsible) next.responsible = { ...EMPTY_RESPONSIBLE };
   if (opts.parties) {
     next.caseInfo.parties = next.caseInfo.parties.map((p) => ({ ...p, name: '', document: '' }));
