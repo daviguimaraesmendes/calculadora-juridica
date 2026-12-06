@@ -269,8 +269,9 @@ function csvCell(v: string | number | null): string {
 
 export function exportCSV(state: CalculationState, result: CalculationResult, db: IndicesDatabase | null) {
   const s = buildExportRows(state, result, db);
-  const blocks: Row[][] = [s.header, [[]], s.parcels, [[]], [['RESUMO']], s.summary];
-  if (s.criteria.length > 1) blocks.push([[]], [['CRITÉRIOS']], s.criteria);
+  const blocks: Row[][] = [s.header];
+  if (s.criteria.length > 1) blocks.push([[]], [['CRITÉRIOS DE ATUALIZAÇÃO']], s.criteria);
+  blocks.push([[]], [['RESUMO CONSOLIDADO']], s.summary, [[]], [['DEMONSTRAÇÃO – PARCELAS']], s.parcels);
   if (s.audit.length > 1) blocks.push([[]], [['AUDITORIA MÊS A MÊS']], s.audit);
   const csv = '﻿' + blocks.flat().map((r) => r.map(csvCell).join(';')).join('\n');
   downloadFile(`${exportSlug(state, state.exportOptions)}.csv`, csv, 'text/csv;charset=utf-8;');
@@ -296,9 +297,12 @@ export async function exportXLSX(state: CalculationState, result: CalculationRes
     XLSX.utils.book_append_sheet(wb, ws, name);
   };
 
-  addSheet('Resumo', [...s.header, [], ...s.summary], [52, 22], [1], s.header.length + 1);
+  // Mesma ordem do demonstrativo: dados do processo → critérios → resumo; a demonstração vem nas abas seguintes
+  const resumo: Row[] = [...s.header];
+  if (s.criteria.length > 1) resumo.push([], ['CRITÉRIOS DE ATUALIZAÇÃO'], ...s.criteria);
+  resumo.push([], ['RESUMO CONSOLIDADO'], ...s.summary);
+  addSheet('Resumo', resumo, [52, 30, 26, 44, 40, 60], [1], s.header.length + 1);
   addSheet('Parcelas', s.parcels, [12, 22, 36, 30, 12, 8, 16, 16, 12, 16, 10, 16, 16], [6, 7, 9, 11, 12]);
-  if (s.criteria.length > 1) addSheet('Critérios', s.criteria, [30, 30, 26, 44, 40, 60]);
   if (s.audit.length > 1) addSheet('Auditoria', s.audit, [40, 11, 26, 24, 12, 14, 16, 22, 12, 14], [6, 9]);
   XLSX.writeFile(wb, `${exportSlug(state, state.exportOptions)}.xlsx`, { compression: true });
 }

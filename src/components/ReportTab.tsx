@@ -88,6 +88,18 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
   const missingEntries = Object.entries(result.missingIndices);
   const today = new Date().toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' });
 
+  const showCriteria = opts.showRegimeDetails && regimesUsed.length > 0;
+  const hasFinesFees = result.finesResults.length > 0 || result.feesResults.length > 0;
+  // Ordem: critérios → resumo → demonstração (numeração acompanha as seções exibidas)
+  const sec = (() => {
+    let n = 0;
+    const criteria = showCriteria ? ++n : 0;
+    const summary = ++n;
+    const parcels = ++n;
+    const finesFees = hasFinesFees ? ++n : 0;
+    return { criteria, summary, parcels, finesFees };
+  })();
+
   const run = async (label: string, fn: () => void | Promise<void>) => {
     setBusy(label);
     try {
@@ -229,9 +241,120 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
         </div>
       )}
 
+      {showCriteria && (
+        <div className="card report-criteria">
+          <div className="card-title">{sec.criteria}. Critérios de Atualização Adotados</div>
+          {regimesUsed.map((reg) => (
+            <div key={reg.id} style={{ marginBottom: 12 }} className="avoid-break">
+              <div style={{ fontWeight: 700, color: 'var(--dm-ink)', fontSize: 13 }}>{reg.name}</div>
+              <div className="field-hint" style={{ marginBottom: 6 }}>
+                {describeRegimeRules(reg)}
+                {reg.description ? ` · ${reg.description}` : ''}
+              </div>
+              <table className="dm-table" style={{ fontSize: 12 }}>
+                <thead>
+                  <tr>
+                    <th>Faixa</th>
+                    <th>Período</th>
+                    <th>Correção monetária</th>
+                    <th>Juros</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reg.periods.map((p, i) => (
+                    <tr key={p.id}>
+                      <td>{p.label || `Faixa ${i + 1}`}</td>
+                      <td>{periodRange(p)}</td>
+                      <td>{describeCorrection(p, ctx)}</td>
+                      <td>{describeInterest(p, ctx)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+          {result.notes.length > 0 && (
+            <div className="field-hint" style={{ marginBottom: 8 }}>
+              <strong>Comparação com o teto da SELIC:</strong>
+              {result.notes.map((n, i) => (
+                <div key={i}>{n}</div>
+              ))}
+            </div>
+          )}
+          {state.customSeries.length > 0 && (
+            <div className="field-hint">
+              Séries personalizadas:{' '}
+              {state.customSeries.map((s) => `${s.name}${s.description ? ` (${s.description})` : ''}`).join('; ')}.
+            </div>
+          )}
+        </div>
+      )}
+
+      {missingEntries.length > 0 && (
+        <div className="card avoid-break">
+          <div className="card-title">Observação sobre índices</div>
+          <p style={{ fontSize: 12, margin: 0 }}>
+            Competências sem índice publicado até a emissão foram consideradas com variação de 0%:{' '}
+            {missingEntries
+              .map(([label, months]) => `${label} (${months.slice(0, 6).map(formatYMBR).join(', ')}${months.length > 6 ? ` e mais ${months.length - 6}` : ''})`)
+              .join('; ')}
+            .
+          </p>
+        </div>
+      )}
+
+      <div className="card report-summary avoid-break">
+        <div className="card-title">{sec.summary}. Resumo Consolidado da Conta</div>
+        <div className="field-hint" style={{ marginTop: -4, marginBottom: 8 }}>
+          Valores atualizados até {result.baseDate ? formatDateBR(result.baseDate) : '–'}
+          {regimesUsed.length > 0 ? ` · ${regimesUsed.map((r) => r.name).join('; ')}` : ''}
+        </div>
+        <div className="table-wrap">
+          <table className="dm-table">
+            <tbody>
+              <tr><td>Principal – valor histórico (em R$)</td><td className="num">{formatBRL(result.principalOriginal)}</td></tr>
+              <tr><td>Principal – corrigido monetariamente</td><td className="num">{formatBRL(result.principalCorrected)}</td></tr>
+              <tr><td>Juros moratórios / compensatórios sobre o principal</td><td className="num">{formatBRL(result.principalInterest)}</td></tr>
+              {result.custasTotal > 0 && (
+                <tr><td>Ressarcimentos / Custas processuais atualizadas</td><td className="num">{formatBRL(result.custasTotal)}</td></tr>
+              )}
+              {result.abatimentosUpdated > 0 && (
+                <tr><td>(−) Abatimentos / Pagamentos parciais atualizados</td><td className="num">− {formatBRL(result.abatimentosUpdated)}</td></tr>
+              )}
+              <tr>
+                <td><strong>Subtotal líquido da condenação</strong></td>
+                <td className="num"><strong>{formatBRL(result.condenacaoLiquida)}</strong></td>
+              </tr>
+              {result.totalFines > 0 && (
+                <tr><td>(+) Multas processuais / contratuais</td><td className="num">{formatBRL(result.totalFines)}</td></tr>
+              )}
+              {result.totalFeesExecutado > 0 && (
+                <tr><td>(+) Honorários advocatícios a cargo do executado</td><td className="num">{formatBRL(result.totalFeesExecutado)}</td></tr>
+              )}
+              <tr style={{ background: 'var(--dm-paper-tint)' }}>
+                <td style={{ fontSize: 15, fontWeight: 700, color: 'var(--dm-ink)' }}>TOTAL GERAL DO DÉBITO</td>
+                <td className="num money" style={{ fontSize: 16 }}>{formatBRL(result.grandTotalExecutado)}</td>
+              </tr>
+              {result.totalFeesExequente > 0 && (
+                <tr>
+                  <td>Honorários a cargo do exequente (sucumbência recíproca – vedada compensação, art. 85, § 14, CPC)</td>
+                  <td className="num money">{formatBRL(result.totalFeesExequente)}</td>
+                </tr>
+              )}
+              {result.saldoBruto < -0.005 && (
+                <tr>
+                  <td>Saldo credor em favor do executado (abatimentos superiores ao débito)</td>
+                  <td className="num">{formatBRL(-result.saldoBruto)}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       {/* Quadro analítico */}
-      <div className="card">
-        <div className="card-title">1. Quadro Analítico de Parcelas e Ressarcimentos</div>
+      <div className="card report-demonstration">
+        <div className="card-title">{sec.parcels}. Demonstração – Quadro Analítico de Parcelas e Ressarcimentos</div>
         {result.parcelResults.length === 0 ? (
           <p className="section-subtitle">Nenhuma parcela lançada.</p>
         ) : (
@@ -363,7 +486,7 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
 
       {(result.finesResults.length > 0 || result.feesResults.length > 0) && (
         <div className="card">
-          <div className="card-title">2. Multas e Honorários Advocatícios</div>
+          <div className="card-title">{sec.finesFees}. Demonstração – Multas e Honorários Advocatícios</div>
           <div className="table-wrap">
             <table className="dm-table">
               <thead>
@@ -407,113 +530,6 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
-      <div className="card">
-        <div className="card-title">3. Resumo Consolidado da Conta</div>
-        <div className="table-wrap">
-          <table className="dm-table">
-            <tbody>
-              <tr><td>Principal – valor histórico (em R$)</td><td className="num">{formatBRL(result.principalOriginal)}</td></tr>
-              <tr><td>Principal – corrigido monetariamente</td><td className="num">{formatBRL(result.principalCorrected)}</td></tr>
-              <tr><td>Juros moratórios / compensatórios sobre o principal</td><td className="num">{formatBRL(result.principalInterest)}</td></tr>
-              {result.custasTotal > 0 && (
-                <tr><td>Ressarcimentos / Custas processuais atualizadas</td><td className="num">{formatBRL(result.custasTotal)}</td></tr>
-              )}
-              {result.abatimentosUpdated > 0 && (
-                <tr><td>(−) Abatimentos / Pagamentos parciais atualizados</td><td className="num">− {formatBRL(result.abatimentosUpdated)}</td></tr>
-              )}
-              <tr>
-                <td><strong>Subtotal líquido da condenação</strong></td>
-                <td className="num"><strong>{formatBRL(result.condenacaoLiquida)}</strong></td>
-              </tr>
-              {result.totalFines > 0 && (
-                <tr><td>(+) Multas processuais / contratuais</td><td className="num">{formatBRL(result.totalFines)}</td></tr>
-              )}
-              {result.totalFeesExecutado > 0 && (
-                <tr><td>(+) Honorários advocatícios a cargo do executado</td><td className="num">{formatBRL(result.totalFeesExecutado)}</td></tr>
-              )}
-              <tr style={{ background: 'var(--dm-paper-tint)' }}>
-                <td style={{ fontSize: 15, fontWeight: 700, color: 'var(--dm-ink)' }}>TOTAL GERAL DO DÉBITO</td>
-                <td className="num money" style={{ fontSize: 16 }}>{formatBRL(result.grandTotalExecutado)}</td>
-              </tr>
-              {result.totalFeesExequente > 0 && (
-                <tr>
-                  <td>Honorários a cargo do exequente (sucumbência recíproca – vedada compensação, art. 85, § 14, CPC)</td>
-                  <td className="num money">{formatBRL(result.totalFeesExequente)}</td>
-                </tr>
-              )}
-              {result.saldoBruto < -0.005 && (
-                <tr>
-                  <td>Saldo credor em favor do executado (abatimentos superiores ao débito)</td>
-                  <td className="num">{formatBRL(-result.saldoBruto)}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {opts.showRegimeDetails && regimesUsed.length > 0 && (
-        <div className="card">
-          <div className="card-title">4. Critérios de Atualização Adotados</div>
-          {regimesUsed.map((reg) => (
-            <div key={reg.id} style={{ marginBottom: 12 }} className="avoid-break">
-              <div style={{ fontWeight: 700, color: 'var(--dm-ink)', fontSize: 13 }}>{reg.name}</div>
-              <div className="field-hint" style={{ marginBottom: 6 }}>
-                {describeRegimeRules(reg)}
-                {reg.description ? ` · ${reg.description}` : ''}
-              </div>
-              <table className="dm-table" style={{ fontSize: 12 }}>
-                <thead>
-                  <tr>
-                    <th>Faixa</th>
-                    <th>Período</th>
-                    <th>Correção monetária</th>
-                    <th>Juros</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {reg.periods.map((p, i) => (
-                    <tr key={p.id}>
-                      <td>{p.label || `Faixa ${i + 1}`}</td>
-                      <td>{periodRange(p)}</td>
-                      <td>{describeCorrection(p, ctx)}</td>
-                      <td>{describeInterest(p, ctx)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-          {result.notes.length > 0 && (
-            <div className="field-hint" style={{ marginBottom: 8 }}>
-              <strong>Comparação com o teto da SELIC:</strong>
-              {result.notes.map((n, i) => (
-                <div key={i}>{n}</div>
-              ))}
-            </div>
-          )}
-          {state.customSeries.length > 0 && (
-            <div className="field-hint">
-              Séries personalizadas:{' '}
-              {state.customSeries.map((s) => `${s.name}${s.description ? ` (${s.description})` : ''}`).join('; ')}.
-            </div>
-          )}
-        </div>
-      )}
-
-      {missingEntries.length > 0 && (
-        <div className="card">
-          <div className="card-title">Observação sobre índices</div>
-          <p style={{ fontSize: 12, margin: 0 }}>
-            Competências sem índice publicado até a emissão foram consideradas com variação de 0%:{' '}
-            {missingEntries
-              .map(([label, months]) => `${label} (${months.slice(0, 6).map(formatYMBR).join(', ')}${months.length > 6 ? ` e mais ${months.length - 6}` : ''})`)
-              .join('; ')}
-            .
-          </p>
         </div>
       )}
 

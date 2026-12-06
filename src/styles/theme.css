@@ -729,9 +729,16 @@ table.series-grid th {
   }
 
   .avoid-break,
-  .signature-block {
-    break-inside: avoid;
-    page-break-inside: avoid;
+  .signature-block,
+  .report-summary {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* A demonstração começa em nova página: critérios + resumo ficam juntos, prontos para recorte */
+  .report-demonstration {
+    break-before: page;
+    page-break-before: always;
   }
 
   .table-wrap,
