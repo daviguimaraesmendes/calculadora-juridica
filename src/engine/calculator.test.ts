@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { calculateSingleAmount, makeCalcContext, runCalculation } from './calculator';
 import { divisorToReal, currencyAt } from './currency';
-import { copyFromCloud, createInitialState, duplicateWithNewId, stripIdentity } from './state';
+import {
+  copyFromCloud,
+  createInitialState,
+  DEFAULT_SECTION_ORDER,
+  duplicateWithNewId,
+  normalizeSectionOrder,
+  normalizeState,
+  stripIdentity,
+} from './state';
 import { blankPeriod } from './presets';
-import { parseDateToken, parseMoney } from '../utils/parse';
+import { parseDateToken, parseMoney, parsePercent } from '../utils/parse';
 import { extractFromLines, indexNumbersToRates } from './importers';
+import { buildExportRows, usedRegimes } from './exporters';
 import type { IndicesDatabase, UpdateRegime } from '../types/calculator';
 
 const db: IndicesDatabase = {
@@ -547,3 +556,118 @@ describe('abertura por identificador gera cópia', () => {
     expect(stripped.basedOn).toBeUndefined();
   });
 });
+
+describe('ordem modular do demonstrativo e consistência de exportação/auditoria', () => {
+  it('mantém a ordem padrão Dados gerais → Critérios → Resumo → Demonstração e normaliza entradas parciais', () => {
+    const st = createInitialState();
+    expect(st.exportOptions.sectionOrder).toEqual(['GENERAL', 'CRITERIA', 'SUMMARY', 'DEMONSTRATION']);
+    expect(normalizeSectionOrder(undefined)).toEqual(DEFAULT_SECTION_ORDER);
+    expect(normalizeSectionOrder(['SUMMARY', 'GENERAL', 'SUMMARY', 'INVALIDO'])).toEqual([
+      'SUMMARY',
+      'GENERAL',
+      'CRITERIA',
+      'DEMONSTRATION',
+    ]);
+    const legacy = JSON.parse(JSON.stringify(st));
+    delete legacy.exportOptions.sectionOrder;
+    expect(normalizeState(legacy).exportOptions.sectionOrder).toEqual(DEFAULT_SECTION_ORDER);
+
+    const custom = JSON.parse(JSON.stringify(st));
+    custom.exportOptions.sectionOrder = ['DEMONSTRATION', 'SUMMARY', 'CRITERIA', 'GENERAL'];
+    expect(normalizeState(custom).exportOptions.sectionOrder).toEqual([
+      'DEMONSTRATION',
+      'SUMMARY',
+      'CRITERIA',
+      'GENERAL',
+    ]);
+  });
+
+  it('auditoria mês a mês preserva saldo e fator acumulados após transição SELIC → IPCA e SELIC consolidada', () => {
+    const reg = regime({
+      periods: [
+        { ...blankPeriod('a', 'SELIC'), endDate: '2024-02-14', correctionIndex: 'SELIC', interestType: 'SELIC' },
+        { ...blankPeriod('b', 'IPCA + 1%'), startDate: '2024-02-15', correctionIndex: 'IPCA', interestType: 'FIXED_MONTHLY', fixedInterestRate: 1 },
+      ],
+    });
+    const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', reg, makeCalcContext(db, []));
+    const last = r.months[r.months.length - 1];
+    expect(last.correctedBalance).toBeCloseTo(r.correctedAmount, 8);
+    expect(last.correctionFactor).toBeCloseTo(r.correctionFactor, 8);
+    // Fator em fev/2024 (pós-SELIC) deve ser maior que o de jan/2024 (SELIC 1%)
+    expect(r.months[1].correctedBalance).toBeGreaterThan(r.months[0].correctedBalance);
+
+    const regCons = regime({
+      periods: [
+        { ...blankPeriod('a', 'antes'), endDate: '2024-02-10', correctionIndex: 'IPCA', interestType: 'FIXED_MONTHLY', fixedInterestRate: 1 },
+        { ...blankPeriod('b', 'depois'), startDate: '2024-02-11', correctionIndex: 'SELIC', interestType: 'SELIC', selicBase: 'CONSOLIDATED' },
+      ],
+    });
+    const rCons = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', regCons, makeCalcContext(db, []));
+    const lastCons = rCons.months[rCons.months.length - 1];
+    expect(lastCons.correctedBalance).toBeCloseTo(rCons.correctedAmount, 8);
+    expect(lastCons.correctionFactor).toBeCloseTo(rCons.correctionFactor, 8);
+  });
+
+  it('notas de imputação do art. 354 não entram em result.notes (teto da SELIC)', () => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.regimes = [ipcaOnly];
+    st.defaultRegimeId = 'r';
+    st.paymentMethod = 'ART_354';
+    st.parcels = [
+      { id: 'd', description: 'débito', category: 'PRINCIPAL', date: '2024-01-10', amount: 1000, regimeId: 'r' },
+      { id: 'p', description: 'pagamento', category: 'ABATIMENTO', date: '2024-02-10', amount: 200, regimeId: 'r' },
+    ];
+    const res = runCalculation(st, db);
+    expect(res.notes).toEqual([]);
+    expect(res.parcelResults[1].notes.length).toBe(1);
+  });
+
+  it('multa fixa / astreintes sem regimeId explícito usa o regime padrão ao atualizar e entra em usedRegimes', () => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.regimes = [ipcaOnly];
+    st.defaultRegimeId = 'r';
+    st.parcels = [];
+    st.fees = [];
+    st.fines = [
+      { id: 'ast', name: 'Astreintes', type: 'ASTREINTES', enabled: true, rateOrAmount: 100, days: 5, base: 'VALOR_FIXO', updateFromDate: '2024-01-10' },
+    ];
+    const res = runCalculation(st, db);
+    expect(res.finesResults[0].amount).toBeCloseTo(500 * 1.01 * 1.02 * 1.005, 6);
+    expect(usedRegimes(st).map((r) => r.id)).toEqual(['r']);
+  });
+
+  it('exportação separa honorários do exequente abaixo do Total Geral do Débito e ignora datas malformadas sem erro', () => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.regimes = [ipcaOnly];
+    st.defaultRegimeId = 'r';
+    st.parcels = [{ id: 'd', description: 'débito', category: 'PRINCIPAL', date: '2024-01-10', amount: 1000, regimeId: 'r' }];
+    st.fees = [
+      {
+        id: 'h',
+        name: 'Sucumbência recíproca',
+        enabled: true,
+        mode: 'PERCENTAGE',
+        rateOrAmount: 10,
+        base: 'CONDENACAO_TOTAL',
+        splits: [
+          { id: 's1', partyName: 'Executado', role: 'EXECUTADO', sharePercent: 70 },
+          { id: 's2', partyName: 'Exequente', role: 'EXEQUENTE', sharePercent: 30 },
+        ],
+      },
+    ];
+    const res = runCalculation(st, db);
+    const sheets = buildExportRows(st, res, db);
+    const totalIdx = sheets.summary.findIndex((r) => r[0] === 'TOTAL GERAL DO DÉBITO');
+    const exeqIdx = sheets.summary.findIndex((r) => String(r[0]).includes('a cargo do exequente'));
+    expect(totalIdx).toBeGreaterThan(0);
+    expect(exeqIdx).toBeGreaterThan(totalIdx);
+
+    // Data malformada não lança exceção
+    expect(() => calculateSingleAmount(100, 'invalida', 'outra', '', ipcaOnly, makeCalcContext(db, []))).not.toThrow();
+    expect(parsePercent('- 0,32%')).toBe(-0.32);
+  });
+});
+

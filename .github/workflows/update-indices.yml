@@ -8,10 +8,14 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 jobs:
   update-indices:
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
     steps:
       - name: Checkout repositório
         uses: actions/checkout@v4
@@ -47,3 +51,14 @@ jobs:
           git add public/data/indices.json
           git commit -m "chore(indices): atualização automática BCB/IBGE ($(date -u +'%Y-%m-%d'))"
           git push
+
+  deploy-pages:
+    needs: update-indices
+    if: needs.update-indices.outputs.changed == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: main
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

@@ -22,9 +22,11 @@ function format(v: number | null | undefined, kind: Kind, blankZero: boolean): s
 
 function parse(text: string, kind: Kind): number | null {
   if (kind === 'money') return parseMoney(text);
-  const v = parsePercent(text);
-  if (v === null) return null;
-  return kind === 'integer' ? Math.round(v) : v;
+  if (kind === 'integer') {
+    const m = parseMoney(text);
+    return m === null ? null : Math.round(m);
+  }
+  return parsePercent(text);
 }
 
 /**

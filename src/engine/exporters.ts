@@ -9,6 +9,7 @@ import type {
 import { makeSeriesContext, seriesLabel, type SeriesContext } from './series';
 import { downloadFile, formatBRL, formatDateBR, formatYMBR } from '../utils/format';
 import { calcLink, contentHash } from '../utils/cloudCalc';
+import { normalizeSectionOrder } from './state';
 
 /** O identificador só sai se a versão na nuvem for idêntica à que está sendo exportada. */
 export function printableCalcId(state: CalculationState): string | null {
@@ -123,9 +124,18 @@ export function periodRange(p: RegimePeriod): string {
 export function usedRegimes(state: CalculationState): UpdateRegime[] {
   const ids = new Set<string>();
   const valid = new Set(state.regimes.map((r) => r.id));
-  for (const p of state.parcels) ids.add(valid.has(p.regimeId) ? p.regimeId : state.defaultRegimeId);
-  for (const f of state.fines) if (f.enabled && f.updateFromDate && f.regimeId) ids.add(f.regimeId);
-  for (const f of state.fees) if (f.enabled && f.mode === 'FIXED' && f.updateFromDate && f.regimeId) ids.add(f.regimeId);
+  const pick = (id?: string) => (id && valid.has(id) ? id : state.defaultRegimeId);
+  for (const p of state.parcels) ids.add(pick(p.regimeId));
+  for (const f of state.fines) {
+    if (!f.enabled) continue;
+    if ((f.type === 'ASTREINTES' || f.base === 'VALOR_FIXO') && f.updateFromDate) ids.add(pick(f.regimeId));
+    else if (f.type !== 'ASTREINTES' && f.base === 'VALOR_CAUSA' && !f.caseValueCorrection) ids.add(state.defaultRegimeId);
+  }
+  for (const f of state.fees) {
+    if (!f.enabled) continue;
+    if (f.mode === 'FIXED' && f.updateFromDate) ids.add(pick(f.regimeId));
+    else if (f.mode === 'PERCENTAGE' && f.base === 'VALOR_CAUSA' && !f.caseValueCorrection) ids.add(state.defaultRegimeId);
+  }
   return state.regimes.filter((r) => ids.has(r.id));
 }
 
@@ -148,6 +158,7 @@ interface Sheets {
   summary: Row[];
   criteria: Row[];
   imputation: Row[];
+  finesFees: Row[];
   audit: Row[];
 }
 
@@ -189,7 +200,10 @@ export function buildExportRows(
     if (ed) header.push(['Executado(s)', ed]);
   }
   header.push(['Data-base', formatDateBR(ci.baseDate)]);
+  if (ci.filingDate) header.push(['Ajuizamento', formatDateBR(ci.filingDate)]);
   if (ci.citationDate) header.push(['Citação', formatDateBR(ci.citationDate)]);
+  if (ci.judgmentDate) header.push(['Sentença', formatDateBR(ci.judgmentDate)]);
+  if (ci.finalityDate) header.push(['Trânsito em julgado', formatDateBR(ci.finalityDate)]);
   if (opts.showNotes && ci.notes) header.push(['Notas', ci.notes]);
   const r = state.responsible;
   if (opts.showResponsible && r.name) {
@@ -235,15 +249,22 @@ export function buildExportRows(
     ['Subtotal líquido da condenação', round(result.condenacaoLiquida, 2)],
   ];
   for (const f of result.finesResults) summary.push([`(+) ${f.fine.name} – ${f.detail}`, round(f.amount, 2)]);
+  const creditorFeeRows: Row[] = [];
   for (const f of result.feesResults) {
     for (const sp of f.splits) {
-      summary.push([
-        `${sp.split.role === 'EXEQUENTE' ? '(a cargo do exequente) ' : '(+) '}${f.fee.name}${f.splits.length > 1 ? ` – ${sp.split.partyName} (${sp.split.sharePercent}%)` : ''} – ${f.detail}`,
-        round(sp.amount, 2),
-      ]);
+      const splitTag = f.splits.length > 1 ? ` – ${sp.split.partyName} (${sp.split.sharePercent}%)` : '';
+      if (sp.split.role === 'EXEQUENTE') {
+        creditorFeeRows.push([
+          `Honorários a cargo do exequente (vedada compensação, art. 85, § 14, CPC): ${f.fee.name}${splitTag} – ${f.detail}`,
+          round(sp.amount, 2),
+        ]);
+      } else {
+        summary.push([`(+) ${f.fee.name}${splitTag} – ${f.detail}`, round(sp.amount, 2)]);
+      }
     }
   }
   summary.push(['TOTAL GERAL DO DÉBITO', round(result.grandTotalExecutado, 2)]);
+  summary.push(...creditorFeeRows);
   if (opts.showFeeHighlight && result.highlightResults.length > 0) {
     summary.push(['REPARTIÇÃO DO CRÉDITO DO EXEQUENTE – DESTAQUE DE HONORÁRIOS CONTRATUAIS (ART. 22, § 4º, LEI 8.906/1994)']);
     summary.push(['Crédito do exequente (saldo líquido + multas)', round(result.creditorCredit, 2)]);
@@ -254,6 +275,9 @@ export function buildExportRows(
       summary.push([`(−) Destaque de honorários contratuais${who}${doc} – ${hr.detail}; base ${formatBRL(hr.baseAmount)}`, round(-hr.amount, 2)]);
     }
     summary.push(['VALOR LÍQUIDO AO EXEQUENTE', round(result.creditorNet, 2)]);
+  }
+  if (result.saldoBruto < -0.005) {
+    summary.push(['Saldo credor em favor do executado (abatimentos superiores ao débito)', round(-result.saldoBruto, 2)]);
   }
 
   const criteria: Row[] = [['Regime', 'Faixa', 'Período', 'Correção monetária', 'Juros', 'Regras']];
@@ -278,6 +302,33 @@ export function buildExportRows(
     }
     const pm = describePaymentMethod(state);
     if (pm) criteria.push(['Dedução dos pagamentos parciais', '', '', '', '', pm]);
+  }
+
+  const finesFees: Row[] = [];
+  if (result.finesResults.length > 0 || result.feesResults.length > 0) {
+    finesFees.push(['Verba', 'Critério / Base de cálculo', 'Base (R$)', 'Valor apurado (R$)']);
+    for (const fr of result.finesResults) {
+      finesFees.push([fr.fine.name, fr.detail, round(fr.baseAmount, 2), round(fr.amount, 2)]);
+    }
+    for (const fr of result.feesResults) {
+      finesFees.push([fr.fee.name, fr.detail, round(fr.baseAmount, 2), round(fr.totalAmount, 2)]);
+      if (fr.splits.length > 1) {
+        for (const sp of fr.splits) {
+          const roleLabel =
+            sp.split.role === 'EXEQUENTE'
+              ? 'a cargo do exequente'
+              : sp.split.role === 'TERCEIRO'
+                ? 'terceiro'
+                : 'a cargo do executado';
+          finesFees.push([
+            `  ↳ ${sp.split.partyName} (${roleLabel})`,
+            `Cota de ${sp.split.sharePercent}% (sem compensação – art. 85, § 14, CPC)`,
+            null,
+            round(sp.amount, 2),
+          ]);
+        }
+      }
+    }
   }
 
   const audit: Row[] = [['Parcela', 'Competência', 'Faixa', 'Índice', 'Var. mês (%)', 'Fator acumulado', 'Saldo corrigido', 'Juros', 'Taxa juros (%)', 'Juros no mês']];
@@ -328,7 +379,7 @@ export function buildExportRows(
       ]);
     }
   }
-  return { header, parcels, summary, criteria, audit, imputation };
+  return { header, parcels, summary, criteria, finesFees, audit, imputation };
 }
 
 function round(n: number, d: number): number {
@@ -344,11 +395,28 @@ function csvCell(v: string | number | null): string {
 
 export function exportCSV(state: CalculationState, result: CalculationResult, db: IndicesDatabase | null) {
   const s = buildExportRows(state, result, db);
-  const blocks: Row[][] = [s.header];
-  if (s.criteria.length > 1) blocks.push([[]], [['CRITÉRIOS DE ATUALIZAÇÃO']], s.criteria);
-  blocks.push([[]], [['RESUMO CONSOLIDADO']], s.summary, [[]], [['DEMONSTRAÇÃO – PARCELAS']], s.parcels);
-  if (s.imputation.length > 1) blocks.push([[]], [['IMPUTAÇÃO DOS PAGAMENTOS (ARTS. 354 E 355 DO CC)']], s.imputation);
-  if (s.audit.length > 1) blocks.push([[]], [['AUDITORIA MÊS A MÊS']], s.audit);
+  const order = normalizeSectionOrder(state.exportOptions.sectionOrder);
+  const blocks: Row[][] = [];
+  const pushSection = (rows: Row[], title?: string) => {
+    if (rows.length === 0) return;
+    if (blocks.length > 0) blocks.push([[]]);
+    if (title) blocks.push([[title]]);
+    blocks.push(rows);
+  };
+  for (const secId of order) {
+    if (secId === 'GENERAL') {
+      pushSection(s.header);
+    } else if (secId === 'CRITERIA') {
+      if (s.criteria.length > 1) pushSection(s.criteria, 'CRITÉRIOS DE ATUALIZAÇÃO');
+    } else if (secId === 'SUMMARY') {
+      pushSection(s.summary, 'RESUMO CONSOLIDADO');
+    } else if (secId === 'DEMONSTRATION') {
+      pushSection(s.parcels, 'DEMONSTRAÇÃO – PARCELAS');
+      if (s.imputation.length > 1) pushSection(s.imputation, 'IMPUTAÇÃO DOS PAGAMENTOS (ARTS. 354 E 355 DO CC)');
+      if (s.finesFees.length > 1) pushSection(s.finesFees, 'DEMONSTRAÇÃO – MULTAS E HONORÁRIOS');
+      if (s.audit.length > 1) pushSection(s.audit, 'AUDITORIA MÊS A MÊS');
+    }
+  }
   const csv = '﻿' + blocks.flat().map((r) => r.map(csvCell).join(';')).join('\n');
   downloadFile(`${exportSlug(state, state.exportOptions)}.csv`, csv, 'text/csv;charset=utf-8;');
 }
@@ -356,6 +424,7 @@ export function exportCSV(state: CalculationState, result: CalculationResult, db
 export async function exportXLSX(state: CalculationState, result: CalculationResult, db: IndicesDatabase | null) {
   const XLSX = await import('xlsx');
   const s = buildExportRows(state, result, db);
+  const order = normalizeSectionOrder(state.exportOptions.sectionOrder);
   const wb = XLSX.utils.book_new();
   // Propriedades do arquivo sem autoria
   wb.Props = { Title: 'Demonstrativo de cálculo', Author: '', Company: '' };
@@ -373,14 +442,35 @@ export async function exportXLSX(state: CalculationState, result: CalculationRes
     XLSX.utils.book_append_sheet(wb, ws, name);
   };
 
-  // Mesma ordem do demonstrativo: dados do processo → critérios → resumo; a demonstração vem nas abas seguintes
-  const resumo: Row[] = [...s.header];
-  if (s.criteria.length > 1) resumo.push([], ['CRITÉRIOS DE ATUALIZAÇÃO'], ...s.criteria);
-  resumo.push([], ['RESUMO CONSOLIDADO'], ...s.summary);
-  addSheet('Resumo', resumo, [52, 30, 26, 44, 40, 60], [1], s.header.length + 1);
-  addSheet('Parcelas', s.parcels, [12, 22, 36, 30, 12, 8, 16, 16, 12, 16, 10, 16, 16], [6, 7, 9, 11, 12]);
-  if (s.imputation.length > 1)
-    addSheet('Imputação', s.imputation, [12, 30, 14, 16, 16, 16, 16, 18, 16, 16], [2, 3, 4, 5, 6, 7, 8, 9]);
-  if (s.audit.length > 1) addSheet('Auditoria', s.audit, [40, 11, 26, 24, 12, 14, 16, 22, 12, 14], [6, 9]);
+  // Monta a aba executiva na ordem relativa escolhida pelo usuário (Dados gerais / Critérios / Resumo)
+  const resumo: Row[] = [];
+  const appendResumoBlock = (rows: Row[], title?: string) => {
+    if (rows.length === 0) return;
+    if (resumo.length > 0) resumo.push([]);
+    if (title) resumo.push([title]);
+    resumo.push(...rows);
+  };
+  for (const secId of order) {
+    if (secId === 'GENERAL') appendResumoBlock(s.header);
+    else if (secId === 'CRITERIA' && s.criteria.length > 1) appendResumoBlock(s.criteria, 'CRITÉRIOS DE ATUALIZAÇÃO');
+    else if (secId === 'SUMMARY') appendResumoBlock(s.summary, 'RESUMO CONSOLIDADO');
+  }
+
+  const addDemonstrationSheets = () => {
+    addSheet('Parcelas', s.parcels, [12, 22, 36, 30, 12, 8, 16, 16, 12, 16, 10, 16, 16], [6, 7, 9, 11, 12]);
+    if (s.imputation.length > 1)
+      addSheet('Imputação', s.imputation, [12, 30, 14, 16, 16, 16, 16, 18, 16, 16], [2, 3, 4, 5, 6, 7, 8, 9]);
+    if (s.finesFees.length > 1)
+      addSheet('Multas e Honorários', s.finesFees, [44, 56, 18, 18], [2, 3]);
+    if (s.audit.length > 1) addSheet('Auditoria', s.audit, [40, 11, 26, 24, 12, 14, 16, 22, 12, 14], [6, 9]);
+  };
+
+  if (order[0] === 'DEMONSTRATION') {
+    addDemonstrationSheets();
+    addSheet('Resumo', resumo, [52, 30, 26, 44, 40, 60], [1], 0);
+  } else {
+    addSheet('Resumo', resumo, [52, 30, 26, 44, 40, 60], [1], 0);
+    addDemonstrationSheets();
+  }
   XLSX.writeFile(wb, `${exportSlug(state, state.exportOptions)}.xlsx`, { compression: true });
 }

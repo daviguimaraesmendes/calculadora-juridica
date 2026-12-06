@@ -170,6 +170,7 @@ export const FinesFeesTab: React.FC<Props> = ({
         rateOrAmount: 500,
         days: 10,
         base: 'VALOR_FIXO',
+        regimeId: defaultRegimeId,
       },
       CUSTOM: {
         id,

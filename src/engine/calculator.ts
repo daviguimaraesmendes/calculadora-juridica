@@ -252,7 +252,15 @@ export function calculateSingleAmount(
     warnings: [],
     notes: [],
   };
-  if (!regime || !startDate || !endDate || startDate >= endDate || amount === 0) {
+  if (
+    !regime ||
+    !startDate ||
+    !endDate ||
+    !parseYMD(startDate) ||
+    !parseYMD(endDate) ||
+    startDate >= endDate ||
+    amount === 0
+  ) {
     if (!regime && amount !== 0) identity.warnings.push('Regime de atualização inexistente.');
     return identity;
   }
@@ -264,7 +272,7 @@ export function calculateSingleAmount(
   const includeStart = regime.includeStartMonth ?? true;
   const includeEnd = regime.includeEndMonth ?? false;
 
-  const is = parseYMD(interestStartDate || startDate)!;
+  const is = parseYMD(interestStartDate || startDate) || parseYMD(startDate)!;
   const interestStartYm = toYM(is.y, is.m);
 
   let correctionFactor = 1;
@@ -279,6 +287,14 @@ export function calculateSingleAmount(
   let missingMonths = 0;
   const notes: string[] = [];
   let cap: CapTracker | null = null;
+
+  const effectiveCorrected = (baseFactor: number, selicAcc: number) => {
+    const base = amount * baseFactor;
+    const sBase =
+      consolidatedSelic && interestBeforeSelic !== null ? base * (1 + interestBeforeSelic) : base;
+    const corr = base + sBase * selicAcc;
+    return { corr, factor: amount !== 0 ? corr / amount : 1 };
+  };
 
   /**
    * Fecha a faixa com teto: se correção + juros acumulados na faixa superarem a SELIC
@@ -304,16 +320,16 @@ export function calculateSingleAmount(
         cf *= m.preFactor;
         acc += m.selicRate / 100;
         const d = details[m.idx];
-        const f = cf * (1 + acc);
+        const eff = effectiveCorrected(cf, acc);
         details[m.idx] = {
           ...d,
           periodLabel: `${d.periodLabel} → SELIC (teto)`,
           correctionIndex: m.selicRate > 0 ? 'SELIC' : d.correctionIndex,
           correctionRate: (m.preFactor - 1) * 100 + m.selicRate,
-          correctionFactor: f,
+          correctionFactor: eff.factor,
           interestType: m.selicRate > 0 ? 'SELIC' : 'NONE',
           interestRate: 0,
-          correctedBalance: amount * f,
+          correctedBalance: eff.corr,
           interestAccruedMonth: 0,
         };
       }
@@ -411,17 +427,17 @@ export function calculateSingleAmount(
       }
       if (missingWarn) missingMonths += 1;
       const selicAcc = selicSimple + (selicCompound - 1);
-      const factorNow = correctionFactor * (1 + selicAcc);
+      const eff = effectiveCorrected(correctionFactor, selicAcc);
       details.push({
         month: slot.ym,
         periodLabel: period.label || 'SELIC',
         correctionIndex: preWeight > 0 && selicWeight === 0 ? pre : 'SELIC',
         correctionRate: preWeight > 0 ? preRate * preWeight + selicRate : selicRate,
-        correctionFactor: factorNow,
+        correctionFactor: eff.factor,
         interestType: 'SELIC',
         interestRate: 0,
         compensatoryRate: 0,
-        correctedBalance: amount * factorNow,
+        correctedBalance: eff.corr,
         interestAccruedMonth: 0,
         weight,
         missingIndexWarning: missingWarn,
@@ -491,18 +507,19 @@ export function calculateSingleAmount(
     }
 
     if (missingWarn) missingMonths += 1;
-    const curCorrected = amount * correctionFactor;
+    const curBaseCorrected = amount * correctionFactor;
+    const eff = effectiveCorrected(correctionFactor, selicSimple + (selicCompound - 1));
     details.push({
       month: slot.ym,
       periodLabel: period.label || seriesLabel(period.correctionIndex, ctx),
       correctionIndex: period.correctionIndex,
       correctionRate: corrRate,
-      correctionFactor,
+      correctionFactor: eff.factor,
       interestType: interestWeight > 0 ? period.interestType : 'NONE',
       interestRate: intRate,
       compensatoryRate: compRate,
-      correctedBalance: curCorrected,
-      interestAccruedMonth: curCorrected * ((intRate + compRate) / 100),
+      correctedBalance: eff.corr,
+      interestAccruedMonth: curBaseCorrected * ((intRate + compRate) / 100),
       weight,
       missingIndexWarning: missingWarn,
     });
@@ -734,8 +751,10 @@ export function runCalculation(
   };
 
   const updateFixed = (value: number, fromDate: string | undefined, regimeId: string | undefined) => {
-    if (!fromDate || !regimeId || !regimeMap.has(regimeId)) return null;
-    return calculateSingleAmount(value, fromDate, baseDate, fromDate, regimeMap.get(regimeId), ctx);
+    if (!fromDate || !baseDate) return null;
+    const reg = (regimeId ? regimeMap.get(regimeId) : undefined) || fallbackRegime;
+    if (!reg) return null;
+    return calculateSingleAmount(value, fromDate, baseDate, fromDate, reg, ctx);
   };
 
   const finesResults: FineResult[] = fines
@@ -874,15 +893,16 @@ export function runCalculation(
     }
   }
 
-  // Notas de critério (teto da SELIC): agrega por parcela, sem repetir texto idêntico
+  // Notas de critério (teto da SELIC): agrega apenas parcelas de crédito (exclui notas de imputação em abatimentos)
   const notes: string[] = [];
-  for (const pr of parcelResults) {
+  const creditParcels = parcelResults.filter((pr) => pr.parcel.category !== 'ABATIMENTO');
+  for (const pr of creditParcels) {
     for (const n of pr.notes) {
       if (notes.length >= 40) break;
       notes.push(`${pr.parcel.description || 'Parcela'} – ${n}`);
     }
   }
-  const totalNotes = parcelResults.reduce((acc, pr) => acc + pr.notes.length, 0);
+  const totalNotes = creditParcels.reduce((acc, pr) => acc + pr.notes.length, 0);
   if (totalNotes > notes.length) notes.push(`… e mais ${totalNotes - notes.length} nota(s) na auditoria das parcelas.`);
 
   // Destaque de honorários contratuais (art. 22, § 4º, da Lei 8.906/1994): reparte o crédito do exequente

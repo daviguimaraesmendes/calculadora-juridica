@@ -125,14 +125,14 @@ export function findMoneyInText(text: string): number[] {
   return out;
 }
 
-/** Percentual "0,52%", "-0.32", "1,2345" → número em %. */
+/** Percentual "0,52%", "-0.32", "- 0,32%", "1,2345" → número em %. */
 export function parsePercent(raw: unknown): number | null {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
   if (raw === null || raw === undefined) return null;
-  const s = String(raw).replace('%', '').trim();
+  const s = String(raw).replace('%', '').replace(/[\s\u00a0]/g, '').replace(/^[−–]/, '-');
   if (!s) return null;
   const hasComma = s.includes(',');
   const normalized = hasComma ? s.replace(/\./g, '').replace(',', '.') : s;
-  const v = Number(normalized.replace(/[−–]/, '-'));
+  const v = Number(normalized);
   return Number.isFinite(v) ? v : null;
 }

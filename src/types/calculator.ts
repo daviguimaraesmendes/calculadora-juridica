@@ -263,6 +263,9 @@ export interface ResponsibleInfo {
   city: string;
 }
 
+/** Blocos modulares do demonstrativo cuja ordem pode ser definida pelo usuário. */
+export type ReportSectionId = 'GENERAL' | 'CRITERIA' | 'SUMMARY' | 'DEMONSTRATION';
+
 /** O que sai no PDF / Excel / CSV baixado. Nada fora daqui é impresso. */
 export interface ExportOptions {
   showResponsible: boolean;
@@ -285,6 +288,8 @@ export interface ExportOptions {
   showCalcId: boolean;
   /** Texto livre de cabeçalho (ex.: "Cálculo apresentado pela parte exequente") */
   headerText: string;
+  /** Ordem dos blocos principais do demonstrativo */
+  sectionOrder: ReportSectionId[];
 }
 
 /**

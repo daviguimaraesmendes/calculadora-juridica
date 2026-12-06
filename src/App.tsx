@@ -194,7 +194,7 @@ export default function App() {
   useEffect(() => {
     const original = document.title;
     const before = () => {
-      document.title = printTitle(state, state.exportOptions);
+      document.title = printTitle(stateRef.current, stateRef.current.exportOptions);
     };
     const after = () => {
       document.title = original;
@@ -205,7 +205,7 @@ export default function App() {
       window.removeEventListener('beforeprint', before);
       window.removeEventListener('afterprint', after);
     };
-  }, [state]);
+  }, []);
 
   const handleReset = () => {
     const warn =

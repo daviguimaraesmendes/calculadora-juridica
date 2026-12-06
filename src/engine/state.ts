@@ -2,6 +2,7 @@ import type {
   CalculationState,
   ExportOptions,
   RegimePeriod,
+  ReportSectionId,
   ResponsibleInfo,
   UpdateRegime,
 } from '../types/calculator';
@@ -11,6 +12,54 @@ import { generateCalcId, normalizeCalcId } from '../utils/cloudCalc';
 
 export const SCHEMA_VERSION = 2;
 const PROFILE_KEY = 'calc_jur_responsavel_padrao';
+
+export const DEFAULT_SECTION_ORDER: ReportSectionId[] = [
+  'GENERAL',
+  'CRITERIA',
+  'SUMMARY',
+  'DEMONSTRATION',
+];
+
+export const REPORT_SECTION_META: Record<ReportSectionId, { label: string; hint: string }> = {
+  GENERAL: {
+    label: 'Dados gerais',
+    hint: 'Processo, juízo, partes, data-base, marcos e observações',
+  },
+  CRITERIA: {
+    label: 'Critérios de atualização',
+    hint: 'Regimes de correção e juros, faixas temporais e regras de apuração',
+  },
+  SUMMARY: {
+    label: 'Resumo',
+    hint: 'Quadro consolidado da conta, total geral e destaque de honorários',
+  },
+  DEMONSTRATION: {
+    label: 'Demonstração',
+    hint: 'Quadro analítico de parcelas, imputação, multas e honorários',
+  },
+};
+
+export function normalizeSectionOrder(raw: unknown): ReportSectionId[] {
+  const valid = new Set<ReportSectionId>(DEFAULT_SECTION_ORDER);
+  const seen = new Set<ReportSectionId>();
+  const out: ReportSectionId[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (
+        typeof item === 'string' &&
+        valid.has(item as ReportSectionId) &&
+        !seen.has(item as ReportSectionId)
+      ) {
+        seen.add(item as ReportSectionId);
+        out.push(item as ReportSectionId);
+      }
+    }
+  }
+  for (const id of DEFAULT_SECTION_ORDER) {
+    if (!seen.has(id)) out.push(id);
+  }
+  return out;
+}
 
 export const EMPTY_RESPONSIBLE: ResponsibleInfo = {
   name: '',
@@ -41,6 +90,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showCalcId: true,
     showFeeHighlight: true,
     headerText: '',
+    sectionOrder: [...DEFAULT_SECTION_ORDER],
   },
   SEM_RESPONSAVEL: {
     showResponsible: false,
@@ -60,6 +110,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showCalcId: true,
     showFeeHighlight: true,
     headerText: '',
+    sectionOrder: [...DEFAULT_SECTION_ORDER],
   },
   ANONIMO: {
     showResponsible: false,
@@ -80,6 +131,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showCalcId: false,
     showFeeHighlight: true,
     headerText: '',
+    sectionOrder: [...DEFAULT_SECTION_ORDER],
   },
 };
 
@@ -156,7 +208,7 @@ export function createInitialState(): CalculationState {
     ],
     customSeries: [],
     responsible: loadResponsibleProfile() || { ...EMPTY_RESPONSIBLE },
-    exportOptions: { ...EXPORT_PRESETS.COMPLETO },
+    exportOptions: { ...EXPORT_PRESETS.COMPLETO, sectionOrder: [...DEFAULT_SECTION_ORDER] },
     convertHistoricalCurrency: true,
     paymentMethod: 'PARALLEL',
     feeHighlights: [],
@@ -252,7 +304,11 @@ export function normalizeState(raw: unknown): CalculationState {
         }))
       : [],
     responsible: { ...EMPTY_RESPONSIBLE, ...(s.responsible || {}) },
-    exportOptions: { ...EXPORT_PRESETS.COMPLETO, ...(s.exportOptions || {}) },
+    exportOptions: {
+      ...EXPORT_PRESETS.COMPLETO,
+      ...(s.exportOptions || {}),
+      sectionOrder: normalizeSectionOrder(s.exportOptions?.sectionOrder),
+    },
     convertHistoricalCurrency: s.convertHistoricalCurrency ?? true,
     paymentMethod: s.paymentMethod === 'ART_354' ? 'ART_354' : 'PARALLEL',
     feeHighlights: Array.isArray(s.feeHighlights)
