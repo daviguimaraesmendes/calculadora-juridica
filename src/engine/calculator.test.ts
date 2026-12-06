@@ -475,3 +475,42 @@ describe('abatimentos – regime com correção', () => {
     expect(res.grandTotalExecutado).toBeCloseTo(debt - pay, 6);
   });
 });
+
+describe('destaque de honorários contratuais', () => {
+  const setup = () => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.regimes = [regime({ periods: [{ ...blankPeriod('p', 'x'), correctionIndex: 'NONE', interestType: 'NONE' }] })];
+    st.defaultRegimeId = 'r';
+    st.fees = [];
+    st.fines = [{ id: 'm', name: 'Multa', type: 'CUSTOM', enabled: true, rateOrAmount: 100, base: 'VALOR_FIXO' }];
+    st.parcels = [
+      { id: 'a', description: 'moral', category: 'DANO_MORAL', date: '2024-01-10', amount: 1000, regimeId: 'r' },
+      { id: 'b', description: 'material', category: 'DANO_MATERIAL', date: '2024-01-10', amount: 500, regimeId: 'r' },
+      { id: 'c', description: 'pagamento', category: 'ABATIMENTO', date: '2024-01-10', amount: 200, regimeId: 'r' },
+    ];
+    return st;
+  };
+  const h = (extra = {}) => ({
+    id: 'h', enabled: true, holderName: 'Escritório', holderDocument: '', percent: 30,
+    scope: 'ALL' as const, parcelIds: [], fineIds: [], ...extra,
+  });
+
+  it('por padrão incide sobre todo o crédito do exequente e não altera o total do débito', () => {
+    const st = setup();
+    st.feeHighlights = [h()];
+    const res = runCalculation(st, db);
+    expect(res.creditorCredit).toBeCloseTo(1400, 8);
+    expect(res.highlightResults[0].amount).toBeCloseTo(420, 8);
+    expect(res.creditorNet).toBeCloseTo(980, 8);
+    expect(res.grandTotalExecutado).toBeCloseTo(1400, 8);
+  });
+
+  it('só sobre as verbas selecionadas (abatimento marcado entra negativo)', () => {
+    const st = setup();
+    st.feeHighlights = [h({ scope: 'SELECTED', parcelIds: ['a', 'c'], fineIds: [] })];
+    const res = runCalculation(st, db);
+    expect(res.highlightResults[0].baseAmount).toBeCloseTo(800, 8);
+    expect(res.highlightResults[0].amount).toBeCloseTo(240, 8);
+  });
+});

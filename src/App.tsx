@@ -31,6 +31,7 @@ import { ParcelsTab } from './components/ParcelsTab';
 import { FinesFeesTab } from './components/FinesFeesTab';
 import { ReportTab } from './components/ReportTab';
 import { CloudIndicesModal } from './components/CloudIndicesModal';
+import { FeeHighlightPanel } from './components/FeeHighlightPanel';
 
 const STORAGE_KEY = 'calc_jur_davi_state_v1';
 
@@ -390,6 +391,17 @@ export default function App() {
             onChangeCaseInfo={(caseInfo) => setState((s) => ({ ...s, caseInfo }))}
             db={db}
             customSeries={state.customSeries}
+          />
+        )}
+        {activeTab === 'FINES_FEES' && (
+          <FeeHighlightPanel
+            highlights={state.feeHighlights}
+            onChange={(feeHighlights) => setState((s) => ({ ...s, feeHighlights }))}
+            parcelResults={result.parcelResults}
+            finesResults={result.finesResults}
+            highlightResults={result.highlightResults}
+            creditorCredit={result.creditorCredit}
+            creditorNet={result.creditorNet}
           />
         )}
 

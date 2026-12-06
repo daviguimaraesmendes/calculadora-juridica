@@ -4,6 +4,7 @@ import type {
   CalculationState,
   CaseInfo,
   FeeResult,
+  FeeHighlightResult,
   FineResult,
   ImputationRow,
   IndicesDatabase,
@@ -884,6 +885,42 @@ export function runCalculation(
   const totalNotes = parcelResults.reduce((acc, pr) => acc + pr.notes.length, 0);
   if (totalNotes > notes.length) notes.push(`… e mais ${totalNotes - notes.length} nota(s) na auditoria das parcelas.`);
 
+  // Destaque de honorários contratuais (art. 22, § 4º, da Lei 8.906/1994): reparte o crédito do exequente
+  const creditorCredit = condenacaoLiquida + totalFines;
+  const parcelSigned = new Map(parcelResults.map((pr) => [pr.parcel.id, pr.signedSubtotal]));
+  const fineAmount = new Map(finesResults.map((fr) => [fr.fine.id, fr.amount]));
+  const highlightResults: FeeHighlightResult[] = (state.feeHighlights || [])
+    .filter((h) => h.enabled && h.percent > 0)
+    .map((h) => {
+      let baseAmount: number;
+      let detail: string;
+      if (h.scope === 'SELECTED') {
+        const ps = h.parcelIds.filter((id) => parcelSigned.has(id));
+        const fs = h.fineIds.filter((id) => fineAmount.has(id));
+        const sum =
+          ps.reduce((a, id) => a + (parcelSigned.get(id) || 0), 0) +
+          fs.reduce((a, id) => a + (fineAmount.get(id) || 0), 0);
+        baseAmount = Math.max(0, sum);
+        const n = ps.length + fs.length;
+        const names = [
+          ...ps.map((id) => parcelResults.find((pr) => pr.parcel.id === id)?.parcel.description || 'parcela'),
+          ...fs.map((id) => finesResults.find((fr) => fr.fine.id === id)?.fine.name || 'multa'),
+        ];
+        detail = `${fmtNum(h.percent)}% sobre ${
+          n <= 4 ? `as verbas selecionadas (${names.join('; ')})` : `${n} verbas selecionadas`
+        }`;
+        if (n === 0) globalWarnings.push(`Destaque de honorários (${h.holderName || 'sem titular'}): nenhuma verba selecionada.`);
+      } else {
+        baseAmount = creditorCredit;
+        detail = `${fmtNum(h.percent)}% sobre todas as verbas do crédito do exequente`;
+      }
+      return { highlight: h, baseAmount, amount: baseAmount * (h.percent / 100), detail };
+    });
+  const totalHighlights = highlightResults.reduce((a, h) => a + h.amount, 0);
+  if (totalHighlights > creditorCredit + 0.005) {
+    globalWarnings.push('Os destaques de honorários contratuais superam o crédito do exequente.');
+  }
+
   const missingIndices: Record<string, string[]> = {};
   for (const [key, set] of ctx.missing) {
     missingIndices[seriesLabel(key, ctx)] = Array.from(set).sort();
@@ -920,6 +957,10 @@ export function runCalculation(
     totalFeesExecutado,
     totalFeesExequente,
     grandTotalExecutado: condenacaoLiquida + totalFines + totalFeesExecutado,
+    creditorCredit,
+    highlightResults,
+    totalHighlights,
+    creditorNet: creditorCredit - totalHighlights,
     warnings: globalWarnings,
     missingIndices,
   };

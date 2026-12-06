@@ -7,7 +7,7 @@ import type {
   UpdateRegime,
 } from '../types/calculator';
 import { makeSeriesContext, seriesLabel, type SeriesContext } from './series';
-import { downloadFile, formatDateBR, formatYMBR } from '../utils/format';
+import { downloadFile, formatBRL, formatDateBR, formatYMBR } from '../utils/format';
 import { calcLink, contentHash } from '../utils/cloudCalc';
 
 /** O identificador só sai se a versão na nuvem for idêntica à que está sendo exportada. */
@@ -236,6 +236,17 @@ export function buildExportRows(
     }
   }
   summary.push(['TOTAL GERAL DO DÉBITO', round(result.grandTotalExecutado, 2)]);
+  if (opts.showFeeHighlight && result.highlightResults.length > 0) {
+    summary.push(['REPARTIÇÃO DO CRÉDITO DO EXEQUENTE – DESTAQUE DE HONORÁRIOS CONTRATUAIS (ART. 22, § 4º, LEI 8.906/1994)']);
+    summary.push(['Crédito do exequente (saldo líquido + multas)', round(result.creditorCredit, 2)]);
+    for (const hr of result.highlightResults) {
+      const h = hr.highlight;
+      const who = opts.showParties && h.holderName ? ` – ${h.holderName}` : '';
+      const doc = opts.showParties && opts.showPartyDocuments && h.holderDocument ? ` (CPF/CNPJ ${h.holderDocument})` : '';
+      summary.push([`(−) Destaque de honorários contratuais${who}${doc} – ${hr.detail}; base ${formatBRL(hr.baseAmount)}`, round(-hr.amount, 2)]);
+    }
+    summary.push(['VALOR LÍQUIDO AO EXEQUENTE', round(result.creditorNet, 2)]);
+  }
 
   const criteria: Row[] = [['Regime', 'Faixa', 'Período', 'Correção monetária', 'Juros', 'Regras']];
   if (opts.showRegimeDetails) {

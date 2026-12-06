@@ -54,6 +54,7 @@ const OPTION_LABELS: Array<[keyof ExportOptions, string, string?]> = [
   ['showMonthlyAudit', 'Auditoria mês a mês de todas as parcelas'],
   ['showSourcesFooter', 'Rodapé com as fontes oficiais dos índices'],
   ['showGeneratedAt', 'Data de emissão do demonstrativo'],
+  ['showFeeHighlight', 'Destaque de honorários contratuais no resumo (titular conforme as opções de partes)'],
   ['showCalcId', 'Identificador e link para reabrir o cálculo (abre a versão integral salva)'],
 ];
 
@@ -386,6 +387,33 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
                   <td>Honorários a cargo do exequente (sucumbência recíproca – vedada compensação, art. 85, § 14, CPC)</td>
                   <td className="num money">{formatBRL(result.totalFeesExequente)}</td>
                 </tr>
+              )}
+              {opts.showFeeHighlight && result.highlightResults.length > 0 && (
+                <>
+                  <tr>
+                    <td colSpan={2} style={{ paddingTop: 14, fontWeight: 700, color: 'var(--dm-ink)' }}>
+                      Repartição do crédito do exequente – destaque de honorários contratuais (art. 22, § 4º, da Lei 8.906/1994)
+                    </td>
+                  </tr>
+                  <tr><td>Crédito do exequente (saldo líquido + multas)</td><td className="num">{formatBRL(result.creditorCredit)}</td></tr>
+                  {result.highlightResults.map((hr) => (
+                    <tr key={hr.highlight.id}>
+                      <td>
+                        (−) Destaque de honorários contratuais
+                        {opts.showParties && hr.highlight.holderName ? ` – ${hr.highlight.holderName}` : ''}
+                        {opts.showParties && opts.showPartyDocuments && hr.highlight.holderDocument
+                          ? ` (CPF/CNPJ ${hr.highlight.holderDocument})`
+                          : ''}
+                        <div className="field-hint">{hr.detail}; base {formatBRL(hr.baseAmount)}</div>
+                      </td>
+                      <td className="num">− {formatBRL(hr.amount)}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td><strong>Valor líquido ao exequente</strong></td>
+                    <td className="num"><strong>{formatBRL(result.creditorNet)}</strong></td>
+                  </tr>
+                </>
               )}
               {result.saldoBruto < -0.005 && (
                 <tr>

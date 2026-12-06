@@ -204,6 +204,32 @@ export interface AttorneyFee {
   splits: FeeSplit[];
 }
 
+/**
+ * Destaque de honorários contratuais (art. 22, § 4º, da Lei 8.906/1994): parte do crédito do
+ * exequente paga diretamente ao advogado/escritório. Não altera o total do débito; só reparte o crédito.
+ */
+export interface FeeHighlight {
+  id: string;
+  enabled: boolean;
+  /** Advogado ou sociedade de advogados titular da verba */
+  holderName: string;
+  /** CPF ou CNPJ do titular */
+  holderDocument: string;
+  percent: number;
+  /** ALL = todas as verbas do crédito (padrão); SELECTED = só as verbas marcadas */
+  scope: 'ALL' | 'SELECTED';
+  /** Parcelas (inclusive abatimentos, que entram negativos) e multas que compõem a base no modo SELECTED */
+  parcelIds: string[];
+  fineIds: string[];
+}
+
+export interface FeeHighlightResult {
+  highlight: FeeHighlight;
+  baseAmount: number;
+  amount: number;
+  detail: string;
+}
+
 export interface Party {
   id: string;
   name: string;
@@ -253,6 +279,8 @@ export interface ExportOptions {
   showMonthlyAudit: boolean;
   showSourcesFooter: boolean;
   showGeneratedAt: boolean;
+  /** Destaque de honorários contratuais no resumo (titular conforme as opções de partes e documentos) */
+  showFeeHighlight: boolean;
   /** Identificador do cálculo e link para reabri-lo (só sai se o cálculo estiver salvo na nuvem) */
   showCalcId: boolean;
   /** Texto livre de cabeçalho (ex.: "Cálculo apresentado pela parte exequente") */
@@ -303,6 +331,8 @@ export interface CalculationState {
   convertHistoricalCurrency: boolean;
   /** Método de dedução dos abatimentos / pagamentos parciais */
   paymentMethod: PaymentMethod;
+  /** Destaques de honorários contratuais */
+  feeHighlights: FeeHighlight[];
   /** Identificador para reabrir o cálculo (XXXX-XXXX-XXXX-XXXX); também é a chave da cópia cifrada */
   calcId: string;
   /** Último salvamento na nuvem (ISO) e impressão digital do conteúdo salvo */
@@ -394,6 +424,12 @@ export interface CalculationResult {
   totalFeesExecutado: number;
   totalFeesExequente: number;
   grandTotalExecutado: number;
+  /** Crédito do exequente (saldo líquido + multas), antes dos destaques */
+  creditorCredit: number;
+  highlightResults: FeeHighlightResult[];
+  totalHighlights: number;
+  /** Crédito do exequente após os destaques de honorários contratuais */
+  creditorNet: number;
   warnings: string[];
   /** Notas de critério agregadas (ex.: aplicação do teto da SELIC) */
   notes: string[];

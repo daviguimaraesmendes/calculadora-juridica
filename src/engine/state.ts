@@ -39,6 +39,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showSourcesFooter: true,
     showGeneratedAt: true,
     showCalcId: true,
+    showFeeHighlight: true,
     headerText: '',
   },
   SEM_RESPONSAVEL: {
@@ -57,6 +58,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showSourcesFooter: true,
     showGeneratedAt: true,
     showCalcId: true,
+    showFeeHighlight: true,
     headerText: '',
   },
   ANONIMO: {
@@ -76,6 +78,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showGeneratedAt: false,
     // O identificador abre a cópia integral (com responsável e partes): fora do modo anônimo
     showCalcId: false,
+    showFeeHighlight: true,
     headerText: '',
   },
 };
@@ -156,6 +159,7 @@ export function createInitialState(): CalculationState {
     exportOptions: { ...EXPORT_PRESETS.COMPLETO },
     convertHistoricalCurrency: true,
     paymentMethod: 'PARALLEL',
+    feeHighlights: [],
     calcId: generateCalcId(),
   };
 }
@@ -251,6 +255,20 @@ export function normalizeState(raw: unknown): CalculationState {
     exportOptions: { ...EXPORT_PRESETS.COMPLETO, ...(s.exportOptions || {}) },
     convertHistoricalCurrency: s.convertHistoricalCurrency ?? true,
     paymentMethod: s.paymentMethod === 'ART_354' ? 'ART_354' : 'PARALLEL',
+    feeHighlights: Array.isArray(s.feeHighlights)
+      ? s.feeHighlights
+          .filter((h) => h && typeof h === 'object')
+          .map((h, i) => ({
+            id: h.id || `dest-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            enabled: h.enabled !== false,
+            holderName: h.holderName || '',
+            holderDocument: h.holderDocument || '',
+            percent: Number(h.percent) || 0,
+            scope: h.scope === 'SELECTED' ? ('SELECTED' as const) : ('ALL' as const),
+            parcelIds: Array.isArray(h.parcelIds) ? h.parcelIds : [],
+            fineIds: Array.isArray(h.fineIds) ? h.fineIds : [],
+          }))
+      : [],
     calcId: normalizeCalcId(s.calcId || '') || base.calcId,
     cloudSavedAt: typeof s.cloudSavedAt === 'string' ? s.cloudSavedAt : undefined,
     cloudSavedHash: typeof s.cloudSavedHash === 'string' ? s.cloudSavedHash : undefined,
@@ -277,6 +295,7 @@ export function stripIdentity(
   if (opts.responsible) next.responsible = { ...EMPTY_RESPONSIBLE };
   if (opts.parties) {
     next.caseInfo.parties = next.caseInfo.parties.map((p) => ({ ...p, name: '', document: '' }));
+    next.feeHighlights = (next.feeHighlights || []).map((h) => ({ ...h, holderName: '', holderDocument: '' }));
   }
   if (opts.process) {
     next.caseInfo.processNumber = '';
