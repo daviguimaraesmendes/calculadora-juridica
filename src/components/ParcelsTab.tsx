@@ -2,10 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { NumberField } from './NumberField';
 import { ClipboardPaste, FileUp, Layers, Plus, Trash2, ArrowUpDown } from 'lucide-react';
 import type {
+  FazendaPublicaInfo,
   InterestStartMode,
   Parcel,
   ParcelCategory,
   ParcelResult,
+  RraResult,
   UpdateRegime,
   PaymentMethod,
 } from '../types/calculator';
@@ -14,6 +16,7 @@ import { formatBRL, formatDateBR, formatFactor, formatPercent } from '../utils/f
 import { parseMoney } from '../utils/parse';
 import { ImportWizard } from './ImportWizard';
 import { REAL_START } from '../engine/currency';
+import { FazendaPublicaPanel } from './FazendaPublicaPanel';
 
 interface Props {
   parcels: Parcel[];
@@ -25,6 +28,10 @@ interface Props {
   onToggleCurrency: (v: boolean) => void;
   paymentMethod: PaymentMethod;
   onPaymentMethod: (m: PaymentMethod) => void;
+  fazendaPublica: FazendaPublicaInfo;
+  onFazendaPublicaChange: (next: FazendaPublicaInfo) => void;
+  rra: RraResult;
+  baseDate: string;
 }
 
 const CATEGORY_LABELS: Record<ParcelCategory, string> = {
@@ -46,6 +53,10 @@ export const ParcelsTab: React.FC<Props> = ({
   onToggleCurrency,
   paymentMethod,
   onPaymentMethod,
+  fazendaPublica,
+  onFazendaPublicaChange,
+  rra,
+  baseDate,
 }) => {
   const [entryMode, setEntryMode] = useState<'INDIVIDUAL' | 'SERIES' | 'PASTE' | 'FILE'>('INDIVIDUAL');
   const validRegime = (id: string) => (regimes.some((r) => r.id === id) ? id : defaultRegimeId);
@@ -596,6 +607,14 @@ export const ParcelsTab: React.FC<Props> = ({
           </label>
         </div>
       </div>
+
+      <FazendaPublicaPanel
+        idPrefix="fp-parcels"
+        value={fazendaPublica}
+        rra={rra}
+        baseDate={baseDate}
+        onChange={onFazendaPublicaChange}
+      />
 
       {parcels.some((p) => p.date && p.date < REAL_START) && (
         <div className="notice-box">

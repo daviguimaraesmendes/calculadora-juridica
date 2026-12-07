@@ -369,6 +369,9 @@ export default function App() {
             onChange={(caseInfo) => setState((s) => ({ ...s, caseInfo }))}
             responsible={state.responsible}
             onResponsibleChange={(responsible) => setState((s) => ({ ...s, responsible }))}
+            fazendaPublica={state.fazendaPublica}
+            onFazendaPublicaChange={(fazendaPublica) => setState((s) => ({ ...s, fazendaPublica }))}
+            rra={result.rra}
           />
         )}
 
@@ -396,6 +399,10 @@ export default function App() {
             onToggleCurrency={(v) => setState((s) => ({ ...s, convertHistoricalCurrency: v }))}
             paymentMethod={state.paymentMethod}
             onPaymentMethod={(paymentMethod) => setState((s) => ({ ...s, paymentMethod }))}
+            fazendaPublica={state.fazendaPublica}
+            onFazendaPublicaChange={(fazendaPublica) => setState((s) => ({ ...s, fazendaPublica }))}
+            rra={result.rra}
+            baseDate={state.caseInfo.baseDate}
           />
         )}
 

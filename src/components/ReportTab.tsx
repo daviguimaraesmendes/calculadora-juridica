@@ -48,6 +48,7 @@ import {
 } from '../engine/state';
 import { calcLink, contentHash } from '../utils/cloudCalc';
 import { getSavedGitHubToken } from '../utils/gistSync';
+import { formatRraMonths } from '../engine/calculator';
 
 interface Props {
   state: CalculationState;
@@ -74,6 +75,7 @@ const OPTION_LABELS: Array<[keyof ExportOptions, string, string?]> = [
   ['showSourcesFooter', 'Rodapé com as fontes oficiais dos índices'],
   ['showGeneratedAt', 'Data de emissão do demonstrativo'],
   ['showFeeHighlight', 'Destaque de honorários contratuais no resumo (titular conforme as opções de partes)'],
+  ['showFazendaPublica', 'Informações fiscais e de RRA – Fazenda Pública (quando ativadas)'],
   ['showCalcId', 'Identificador e link para reabrir o cálculo (abre a versão integral salva)'],
 ];
 
@@ -193,13 +195,36 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
         <div className="report-kicker">Demonstrativo Discriminado e Atualizado do Débito</div>
         {shownId && (
           <div className="report-calc-id">
-            <strong>Identificador do cálculo:</strong> <span className="calc-id-code">{shownId}</span>
-            <span className="report-calc-link"> · reabra em {calcLink(shownId)}</span>
+            <span>
+              <strong>Identificador do cálculo:</strong>{' '}
+              <span className="calc-id-code">{shownId}</span>
+            </span>
+            <span className="report-calc-reopen">
+              Reabra em:{' '}
+              <a
+                href={calcLink(shownId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="report-calc-link"
+              >
+                {calcLink(shownId)}
+              </a>
+            </span>
           </div>
         )}
         {originId && (
           <div className="report-calc-id">
-            <strong>Elaborado a partir do cálculo:</strong> <span className="calc-id-code">{originId}</span>
+            <span>
+              <strong>Elaborado a partir do cálculo:</strong>{' '}
+              <a
+                href={calcLink(originId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="calc-id-code report-calc-origin-link"
+              >
+                {originId}
+              </a>
+            </span>
           </div>
         )}
         {opts.showTitle && state.title && <h3 className="report-title">{state.title}</h3>}
@@ -230,6 +255,38 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
             </div>
           )}
         </div>
+        {state.fazendaPublica?.enabled && opts.showFazendaPublica && (
+          <div className="report-fazenda-box">
+            <div className="report-fazenda-title">
+              Informações Fiscais e de RRA (Fazenda Pública)
+            </div>
+            <div className="grid-4" style={{ fontSize: 12.5 }}>
+              <div>
+                <strong>Natureza da verba:</strong>{' '}
+                {state.fazendaPublica.naturezaVerba === 'INDENIZATORIA' ? 'Indenizatória' : 'Remuneratória'}
+              </div>
+              <div>
+                <strong>Natureza alimentar:</strong>{' '}
+                {state.fazendaPublica.alimentar ? 'Sim' : 'Não (crédito comum)'}
+              </div>
+              <div>
+                <strong>Recolhimento de IR:</strong>{' '}
+                {state.fazendaPublica.recolhimentoIR ? 'Sim' : 'Não'}
+              </div>
+              <div>
+                <strong>Sujeito a RRA:</strong>{' '}
+                {state.fazendaPublica.recolhimentoIR && state.fazendaPublica.tributacaoRRA ? 'Sim' : 'Não'}
+              </div>
+              {state.fazendaPublica.recolhimentoIR && state.fazendaPublica.tributacaoRRA && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <strong>Quantidade de meses (RRA – art. 12-A da Lei nº 7.713/1988):</strong>{' '}
+                  <strong>{formatRraMonths(result.rra.effectiveMonths)}</strong>
+                  {result.rra.detail ? ` (${result.rra.detail})` : ''}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         {opts.showNotes && ci.notes && (
           <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--dm-line)', fontSize: 12.5 }}>
             <strong>Notas metodológicas:</strong> {ci.notes}

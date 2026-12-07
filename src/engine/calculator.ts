@@ -3,6 +3,7 @@ import type {
   CalculationResult,
   CalculationState,
   CaseInfo,
+  FazendaPublicaInfo,
   FeeResult,
   FeeHighlightResult,
   FineResult,
@@ -13,6 +14,7 @@ import type {
   Parcel,
   ParcelResult,
   RegimePeriod,
+  RraResult,
   UpdateRegime,
 } from '../types/calculator';
 import { currencyAt, divisorToReal, REAL_START } from './currency';
@@ -953,6 +955,19 @@ export function runCalculation(
     );
   }
 
+  const rra = computeRraMonths(parcels, state.fazendaPublica, baseDate);
+  if (
+    state.fazendaPublica?.enabled &&
+    state.fazendaPublica.recolhimentoIR &&
+    state.fazendaPublica.tributacaoRRA &&
+    rra.effectiveMonths <= 0 &&
+    parcels.length > 0
+  ) {
+    globalWarnings.push(
+      'Fazenda Pública / RRA: tributação por RRA marcada, mas a quantidade de meses está igual a zero.'
+    );
+  }
+
   return {
     baseDate,
     notes,
@@ -981,9 +996,122 @@ export function runCalculation(
     highlightResults,
     totalHighlights,
     creditorNet: creditorCredit - totalHighlights,
+    rra,
     warnings: globalWarnings,
     missingIndices,
   };
+}
+
+/**
+ * Identifica se a parcela refere-se a 13º salário / gratificação natalina / abono anual,
+ * que conta como 1 competência adicional por ano para fins de RRA (art. 36, § 2º, da IN RFB 1.500/2014).
+ */
+export function isThirteenthParcel(description: string): boolean {
+  if (!description) return false;
+  return (
+    /\b13\s*(?:[º°ª]|o\b|\/\d{4}\b|\s+sal[aá]rio\b)/i.test(description) ||
+    /\bd[eé]cimo\s+terceiro\b/i.test(description) ||
+    /\bgratifica[cç][aã]o\s+natalina\b|\bgrat\.?\s*natalina\b/i.test(description) ||
+    /\babono\s+anual\b/i.test(description) ||
+    /\bparcela\s+extra\b/i.test(description)
+  );
+}
+
+/**
+ * Calcula automaticamente a quantidade de meses para tributação por RRA (art. 12-A da Lei 7.713/1988)
+ * a partir das competências distintas das parcelas tributáveis (excluindo abatimentos, custas/ressarcimentos
+ * e danos morais), somando +1 competência por ano em que houver parcela de 13º salário / abono anual.
+ */
+export function computeRraMonths(
+  parcels: Parcel[],
+  fazenda: FazendaPublicaInfo | undefined,
+  baseDate: string
+): RraResult {
+  const allRegular = new Set<string>();
+  const allThirteenth = new Set<string>();
+
+  for (const p of parcels) {
+    if (!p || !(Math.abs(p.amount || 0) > 0)) continue;
+    if (
+      p.category === 'ABATIMENTO' ||
+      p.category === 'CUSTAS_RESSARCIMENTO' ||
+      p.category === 'DANO_MORAL'
+    ) {
+      continue;
+    }
+    const parsed = parseYMD(p.date);
+    if (!parsed || parsed.m < 1 || parsed.m > 12) continue;
+    const ym = toYM(parsed.y, parsed.m);
+    if (isThirteenthParcel(p.description)) {
+      allThirteenth.add(`${parsed.y}-13`);
+    } else {
+      allRegular.add(ym);
+    }
+  }
+
+  const baseYear = parseYMD(baseDate)?.y;
+  const basePrefix = baseYear ? `${baseYear}-` : '';
+  const currentYearMonths = basePrefix
+    ? Array.from(allRegular).filter((k) => k.startsWith(basePrefix)).length +
+      Array.from(allThirteenth).filter((k) => k.startsWith(basePrefix)).length
+    : 0;
+
+  const onlyPrior = !!fazenda?.rraApenasAnosAnteriores && !!basePrefix;
+  const regKeys = Array.from(allRegular)
+    .filter((k) => !onlyPrior || !k.startsWith(basePrefix))
+    .sort();
+  const thKeys = Array.from(allThirteenth)
+    .filter((k) => !onlyPrior || !k.startsWith(basePrefix))
+    .sort();
+
+  const regularMonths = regKeys.length;
+  const thirteenthMonths = thKeys.length;
+  const autoMonths = regularMonths + thirteenthMonths;
+
+  const displayYms = [...regKeys, ...thKeys.map((k) => `${k.slice(0, 4)}-12`)].sort();
+  const firstMonth = displayYms[0] || null;
+  const lastMonth = displayYms[displayYms.length - 1] || null;
+
+  const isManual = fazenda?.rraMesesModo === 'MANUAL';
+  const effectiveMonths = isManual ? Math.max(0, Number(fazenda?.rraMesesManual) || 0) : autoMonths;
+
+  let detail = '';
+  if (isManual) {
+    detail = 'informado manualmente';
+  } else if (autoMonths > 0 && firstMonth && lastMonth) {
+    const range = firstMonth === lastMonth ? fmtYm(firstMonth) : `${fmtYm(firstMonth)} a ${fmtYm(lastMonth)}`;
+    const parts: string[] = [];
+    if (regularMonths > 0) {
+      parts.push(`${regularMonths} ${regularMonths === 1 ? 'competência mensal' : 'competências mensais'}`);
+    }
+    if (thirteenthMonths > 0) {
+      parts.push(
+        regularMonths > 0
+          ? `${thirteenthMonths} de 13º`
+          : `${thirteenthMonths} ${thirteenthMonths === 1 ? 'competência de 13º' : 'competências de 13º'}`
+      );
+    }
+    detail = `apuração automática pelas parcelas: ${parts.join(' + ')} (${range})`;
+    if (onlyPrior && baseYear) {
+      detail += ` – anos-calendário anteriores a ${baseYear}`;
+    }
+  }
+
+  return {
+    autoMonths,
+    regularMonths,
+    thirteenthMonths,
+    currentYearMonths,
+    firstMonth,
+    lastMonth,
+    effectiveMonths,
+    detail,
+  };
+}
+
+export function formatRraMonths(n: number): string {
+  const v = Number.isFinite(n) ? Math.max(0, n) : 0;
+  return `${fmtNum(v)} ${Math.abs(v - 1) < 1e-9 ? 'mês' : 'meses'}`;
 }
 
 function fmtDate(iso: string): string {

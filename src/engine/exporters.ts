@@ -10,6 +10,7 @@ import { makeSeriesContext, seriesLabel, type SeriesContext } from './series';
 import { downloadFile, formatBRL, formatDateBR, formatYMBR } from '../utils/format';
 import { calcLink, contentHash } from '../utils/cloudCalc';
 import { normalizeSectionOrder } from './state';
+import { formatRraMonths } from './calculator';
 
 /** O identificador só sai se a versão na nuvem for idêntica à que está sendo exportada. */
 export function printableCalcId(state: CalculationState): string | null {
@@ -204,6 +205,21 @@ export function buildExportRows(
   if (ci.citationDate) header.push(['Citação', formatDateBR(ci.citationDate)]);
   if (ci.judgmentDate) header.push(['Sentença', formatDateBR(ci.judgmentDate)]);
   if (ci.finalityDate) header.push(['Trânsito em julgado', formatDateBR(ci.finalityDate)]);
+  const fp = state.fazendaPublica;
+  if (fp?.enabled && opts.showFazendaPublica) {
+    header.push(['Natureza da verba', fp.naturezaVerba === 'INDENIZATORIA' ? 'Indenizatória' : 'Remuneratória']);
+    header.push(['Natureza alimentar', fp.alimentar ? 'Sim' : 'Não (crédito comum)']);
+    header.push(['Recolhimento de IR', fp.recolhimentoIR ? 'Sim' : 'Não']);
+    const isRra = fp.recolhimentoIR && fp.tributacaoRRA;
+    header.push(['Sujeito à tributação por RRA', isRra ? 'Sim (art. 12-A da Lei nº 7.713/1988)' : 'Não']);
+    if (isRra) {
+      const mLabel = formatRraMonths(result.rra.effectiveMonths);
+      header.push([
+        'Quantidade de meses (RRA)',
+        result.rra.detail ? `${mLabel} (${result.rra.detail})` : mLabel,
+      ]);
+    }
+  }
   if (opts.showNotes && ci.notes) header.push(['Notas', ci.notes]);
   const r = state.responsible;
   if (opts.showResponsible && r.name) {
@@ -439,6 +455,17 @@ export async function exportXLSX(state: CalculationState, result: CalculationRes
         if (ws[ref] && typeof ws[ref].v === 'number') ws[ref].z = money;
       }
     }
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      if (!row) continue;
+      for (let c = 0; c < row.length; c++) {
+        const val = row[c];
+        if (typeof val === 'string' && /^https?:\/\/\S+$/.test(val)) {
+          const ref = XLSX.utils.encode_cell({ r, c });
+          if (ws[ref]) ws[ref].l = { Target: val };
+        }
+      }
+    }
     XLSX.utils.book_append_sheet(wb, ws, name);
   };
 
@@ -467,9 +494,9 @@ export async function exportXLSX(state: CalculationState, result: CalculationRes
 
   if (order[0] === 'DEMONSTRATION') {
     addDemonstrationSheets();
-    addSheet('Resumo', resumo, [52, 30, 26, 44, 40, 60], [1], 0);
+    addSheet('Resumo', resumo, [52, 38, 26, 44, 40, 60], [1], 0);
   } else {
-    addSheet('Resumo', resumo, [52, 30, 26, 44, 40, 60], [1], 0);
+    addSheet('Resumo', resumo, [52, 38, 26, 44, 40, 60], [1], 0);
     addDemonstrationSheets();
   }
   XLSX.writeFile(wb, `${exportSlug(state, state.exportOptions)}.xlsx`, { compression: true });

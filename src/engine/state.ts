@@ -1,6 +1,7 @@
 import type {
   CalculationState,
   ExportOptions,
+  FazendaPublicaInfo,
   RegimePeriod,
   ReportSectionId,
   ResponsibleInfo,
@@ -12,6 +13,17 @@ import { generateCalcId, normalizeCalcId } from '../utils/cloudCalc';
 
 export const SCHEMA_VERSION = 2;
 const PROFILE_KEY = 'calc_jur_responsavel_padrao';
+
+export const DEFAULT_FAZENDA_PUBLICA: FazendaPublicaInfo = {
+  enabled: false,
+  naturezaVerba: 'REMUNERATORIA',
+  alimentar: true,
+  recolhimentoIR: true,
+  tributacaoRRA: true,
+  rraMesesModo: 'AUTO',
+  rraApenasAnosAnteriores: false,
+  rraMesesManual: 0,
+};
 
 export const DEFAULT_SECTION_ORDER: ReportSectionId[] = [
   'GENERAL',
@@ -89,6 +101,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showGeneratedAt: true,
     showCalcId: true,
     showFeeHighlight: true,
+    showFazendaPublica: true,
     headerText: '',
     sectionOrder: [...DEFAULT_SECTION_ORDER],
   },
@@ -109,6 +122,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     showGeneratedAt: true,
     showCalcId: true,
     showFeeHighlight: true,
+    showFazendaPublica: true,
     headerText: '',
     sectionOrder: [...DEFAULT_SECTION_ORDER],
   },
@@ -130,6 +144,7 @@ export const EXPORT_PRESETS: Record<'COMPLETO' | 'SEM_RESPONSAVEL' | 'ANONIMO', 
     // O identificador abre a cópia integral (com responsável e partes): fora do modo anônimo
     showCalcId: false,
     showFeeHighlight: true,
+    showFazendaPublica: true,
     headerText: '',
     sectionOrder: [...DEFAULT_SECTION_ORDER],
   },
@@ -212,7 +227,29 @@ export function createInitialState(): CalculationState {
     convertHistoricalCurrency: true,
     paymentMethod: 'PARALLEL',
     feeHighlights: [],
+    fazendaPublica: { ...DEFAULT_FAZENDA_PUBLICA },
     calcId: generateCalcId(),
+  };
+}
+
+export function normalizeFazendaPublica(raw: unknown): FazendaPublicaInfo {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_FAZENDA_PUBLICA };
+  const f = raw as Partial<FazendaPublicaInfo>;
+  const recolhimentoIR = f.recolhimentoIR !== undefined ? !!f.recolhimentoIR : DEFAULT_FAZENDA_PUBLICA.recolhimentoIR;
+  const tributacaoRRA = recolhimentoIR
+    ? f.tributacaoRRA !== undefined
+      ? !!f.tributacaoRRA
+      : DEFAULT_FAZENDA_PUBLICA.tributacaoRRA
+    : false;
+  return {
+    enabled: !!f.enabled,
+    naturezaVerba: f.naturezaVerba === 'INDENIZATORIA' ? 'INDENIZATORIA' : 'REMUNERATORIA',
+    alimentar: f.alimentar !== undefined ? !!f.alimentar : DEFAULT_FAZENDA_PUBLICA.alimentar,
+    recolhimentoIR,
+    tributacaoRRA,
+    rraMesesModo: f.rraMesesModo === 'MANUAL' ? 'MANUAL' : 'AUTO',
+    rraApenasAnosAnteriores: !!f.rraApenasAnosAnteriores,
+    rraMesesManual: Math.max(0, Number(f.rraMesesManual) || 0),
   };
 }
 
@@ -325,6 +362,7 @@ export function normalizeState(raw: unknown): CalculationState {
             fineIds: Array.isArray(h.fineIds) ? h.fineIds : [],
           }))
       : [],
+    fazendaPublica: normalizeFazendaPublica(s.fazendaPublica),
     calcId: normalizeCalcId(s.calcId || '') || base.calcId,
     cloudSavedAt: typeof s.cloudSavedAt === 'string' ? s.cloudSavedAt : undefined,
     cloudSavedHash: typeof s.cloudSavedHash === 'string' ? s.cloudSavedHash : undefined,

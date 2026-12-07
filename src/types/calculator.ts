@@ -266,6 +266,51 @@ export interface ResponsibleInfo {
 /** Blocos modulares do demonstrativo cuja ordem pode ser definida pelo usuário. */
 export type ReportSectionId = 'GENERAL' | 'CRITERIA' | 'SUMMARY' | 'DEMONSTRATION';
 
+/** Natureza jurídica da verba em execuções contra a Fazenda Pública. */
+export type VerbaNature = 'REMUNERATORIA' | 'INDENIZATORIA';
+
+/**
+ * Informações fiscais e de RRA (Rendimentos Recebidos Acumuladamente – art. 12-A da Lei 7.713/1988)
+ * para cálculos e requisições de pagamento (RPV / Precatório) contra a Fazenda Pública.
+ */
+export interface FazendaPublicaInfo {
+  /** Opção ativada pelo usuário para incluir os dados no cálculo e no demonstrativo */
+  enabled: boolean;
+  /** a) Se a verba é remuneratória ou indenizatória */
+  naturezaVerba: VerbaNature;
+  /** b) Se a verba tem natureza alimentar (art. 100, § 1º, da CF) */
+  alimentar: boolean;
+  /** c) Se há recolhimento / incidência de Imposto de Renda */
+  recolhimentoIR: boolean;
+  /** d) Se está sujeito à tributação por RRA (art. 12-A da Lei 7.713/1988) */
+  tributacaoRRA: boolean;
+  /** e) Modo de apuração dos meses de RRA: automático pelas parcelas ou informado manualmente */
+  rraMesesModo: 'AUTO' | 'MANUAL';
+  /** No modo AUTO, considera apenas competências de anos-calendário anteriores à data-base */
+  rraApenasAnosAnteriores?: boolean;
+  /** Quantidade de meses informada manualmente quando rraMesesModo === 'MANUAL' */
+  rraMesesManual: number;
+}
+
+export interface RraResult {
+  /** Quantidade de meses apurada automaticamente a partir das parcelas elegíveis */
+  autoMonths: number;
+  /** Competências mensais distintas (YYYY-MM) */
+  regularMonths: number;
+  /** Competências de 13º salário / gratificação natalina / abono anual (1 por ano) */
+  thirteenthMonths: number;
+  /** Competências do ano-calendário da data-base (útil para filtro de anos anteriores) */
+  currentYearMonths: number;
+  /** Primeira competência considerada (YYYY-MM), se houver */
+  firstMonth: string | null;
+  /** Última competência considerada (YYYY-MM), se houver */
+  lastMonth: string | null;
+  /** Quantidade efetiva de meses (automática ou manual) */
+  effectiveMonths: number;
+  /** Resumo textual da apuração dos meses */
+  detail: string;
+}
+
 /** O que sai no PDF / Excel / CSV baixado. Nada fora daqui é impresso. */
 export interface ExportOptions {
   showResponsible: boolean;
@@ -284,6 +329,8 @@ export interface ExportOptions {
   showGeneratedAt: boolean;
   /** Destaque de honorários contratuais no resumo (titular conforme as opções de partes e documentos) */
   showFeeHighlight: boolean;
+  /** Informações fiscais e de RRA para casos contra a Fazenda Pública (só sai se ativado no cálculo) */
+  showFazendaPublica: boolean;
   /** Identificador do cálculo e link para reabri-lo (só sai se o cálculo estiver salvo na nuvem) */
   showCalcId: boolean;
   /** Texto livre de cabeçalho (ex.: "Cálculo apresentado pela parte exequente") */
@@ -338,6 +385,8 @@ export interface CalculationState {
   paymentMethod: PaymentMethod;
   /** Destaques de honorários contratuais */
   feeHighlights: FeeHighlight[];
+  /** Informações fiscais e de RRA para casos contra a Fazenda Pública */
+  fazendaPublica: FazendaPublicaInfo;
   /** Identificador para reabrir o cálculo (XXXX-XXXX-XXXX-XXXX); também é a chave da cópia cifrada */
   calcId: string;
   /** Cálculo salvo do qual este foi copiado (abertura por identificador ou nova versão) */
@@ -437,6 +486,8 @@ export interface CalculationResult {
   totalHighlights: number;
   /** Crédito do exequente após os destaques de honorários contratuais */
   creditorNet: number;
+  /** Apuração de meses para RRA (Fazenda Pública) */
+  rra: RraResult;
   warnings: string[];
   /** Notas de critério agregadas (ex.: aplicação do teto da SELIC) */
   notes: string[];

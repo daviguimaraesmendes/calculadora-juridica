@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { NumberField } from './NumberField';
 import { Plus, Save, Trash2, UserCheck } from 'lucide-react';
-import type { CaseInfo, Party, ResponsibleInfo } from '../types/calculator';
+import type { CaseInfo, FazendaPublicaInfo, Party, ResponsibleInfo, RraResult } from '../types/calculator';
 import { maskCNJ } from '../utils/format';
 import {
   EMPTY_RESPONSIBLE,
   loadResponsibleProfile,
   saveResponsibleProfile,
 } from '../engine/state';
+import { FazendaPublicaPanel } from './FazendaPublicaPanel';
 
 interface Props {
   title: string;
@@ -16,6 +17,9 @@ interface Props {
   onChange: (next: CaseInfo) => void;
   responsible: ResponsibleInfo;
   onResponsibleChange: (next: ResponsibleInfo) => void;
+  fazendaPublica: FazendaPublicaInfo;
+  onFazendaPublicaChange: (next: FazendaPublicaInfo) => void;
+  rra: RraResult;
 }
 
 export const CaseInfoTab: React.FC<Props> = ({
@@ -25,6 +29,9 @@ export const CaseInfoTab: React.FC<Props> = ({
   onChange,
   responsible,
   onResponsibleChange,
+  fazendaPublica,
+  onFazendaPublicaChange,
+  rra,
 }) => {
   const [profileMsg, setProfileMsg] = useState('');
   const hasProfile = !!loadResponsibleProfile();
@@ -267,6 +274,14 @@ export const CaseInfoTab: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      <FazendaPublicaPanel
+        idPrefix="fp-case"
+        value={fazendaPublica}
+        rra={rra}
+        baseDate={caseInfo.baseDate}
+        onChange={onFazendaPublicaChange}
+      />
 
       <div className="card">
         <div className="card-title">

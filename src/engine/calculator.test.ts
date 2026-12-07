@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { calculateSingleAmount, makeCalcContext, runCalculation } from './calculator';
+import {
+  calculateSingleAmount,
+  computeRraMonths,
+  formatRraMonths,
+  isThirteenthParcel,
+  makeCalcContext,
+  runCalculation,
+} from './calculator';
 import { divisorToReal, currencyAt } from './currency';
 import {
   copyFromCloud,
@@ -670,4 +677,140 @@ describe('ordem modular do demonstrativo e consistência de exportação/auditor
     expect(parsePercent('- 0,32%')).toBe(-0.32);
   });
 });
+
+describe('Fazenda Pública e cálculo automático de meses para RRA', () => {
+  it('identifica parcelas de 13º salário / gratificação natalina / abono anual sem falsos positivos', () => {
+    expect(isThirteenthParcel('13º / Parcela extra (2023)')).toBe(true);
+    expect(isThirteenthParcel('13º salário 2022')).toBe(true);
+    expect(isThirteenthParcel('13o salário')).toBe(true);
+    expect(isThirteenthParcel('Décimo terceiro 2023')).toBe(true);
+    expect(isThirteenthParcel('Gratificação natalina 2023')).toBe(true);
+    expect(isThirteenthParcel('Abono anual 2022')).toBe(true);
+    expect(isThirteenthParcel('Competência 13/2022')).toBe(true);
+
+    // Não deve confundir número sequencial ou dia 13 com 13º salário
+    expect(isThirteenthParcel('Parcela 13')).toBe(false);
+    expect(isThirteenthParcel('Prestação 13/05/2023')).toBe(false);
+    expect(isThirteenthParcel('Diferença salarial 12/2023')).toBe(false);
+  });
+
+  it('conta competências mensais distintas + 13º por ano e ignora abatimentos, custas e dano moral', () => {
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.regimes = [ipcaOnly];
+    st.defaultRegimeId = 'r';
+    st.fazendaPublica = {
+      enabled: true,
+      naturezaVerba: 'REMUNERATORIA',
+      alimentar: true,
+      recolhimentoIR: true,
+      tributacaoRRA: true,
+      rraMesesModo: 'AUTO',
+      rraApenasAnosAnteriores: false,
+      rraMesesManual: 0,
+    };
+    st.parcels = [
+      // Duas rubricas na mesma competência 01/2023 -> contam como 1 mês
+      { id: '1', description: 'Vencimento 01/2023', category: 'PRINCIPAL', date: '2023-01-10', amount: 1000, regimeId: 'r' },
+      { id: '2', description: 'Gratificação 01/2023', category: 'PRINCIPAL', date: '2023-01-25', amount: 400, regimeId: 'r' },
+      // Fevereiro e Dezembro de 2023
+      { id: '3', description: 'Vencimento 02/2023', category: 'ALUGUEL_PENSAO', date: '2023-02-10', amount: 1000, regimeId: 'r' },
+      { id: '4', description: 'Vencimento 12/2023', category: 'PRINCIPAL', date: '2023-12-10', amount: 1000, regimeId: 'r' },
+      // Duas rubricas de 13º em 2023 -> somam apenas +1 competência (2023-13)
+      { id: '5', description: '13º / Parcela extra (2023)', category: 'PRINCIPAL', date: '2023-12-20', amount: 1000, regimeId: 'r' },
+      { id: '6', description: '13º Gratificação (2023)', category: 'PRINCIPAL', date: '2023-12-20', amount: 400, regimeId: 'r' },
+      // Competência no ano da data-base (2024)
+      { id: '7', description: 'Vencimento 01/2024', category: 'PRINCIPAL', date: '2024-01-10', amount: 1000, regimeId: 'r' },
+      // Verbas que não entram na contagem de meses de RRA
+      { id: '8', description: 'Dano moral', category: 'DANO_MORAL', date: '2023-06-10', amount: 5000, regimeId: 'r' },
+      { id: '9', description: 'Custas', category: 'CUSTAS_RESSARCIMENTO', date: '2023-07-10', amount: 200, regimeId: 'r' },
+      { id: '10', description: 'Pagamento parcial', category: 'ABATIMENTO', date: '2023-08-10', amount: 500, regimeId: 'r' },
+    ];
+
+    const res = runCalculation(st, db);
+    expect(res.rra.regularMonths).toBe(4); // 01/2023, 02/2023, 12/2023, 01/2024
+    expect(res.rra.thirteenthMonths).toBe(1); // 2023-13
+    expect(res.rra.autoMonths).toBe(5);
+    expect(res.rra.effectiveMonths).toBe(5);
+    expect(res.rra.currentYearMonths).toBe(1); // 01/2024
+    expect(res.rra.firstMonth).toBe('2023-01');
+    expect(res.rra.lastMonth).toBe('2024-01');
+    expect(formatRraMonths(res.rra.effectiveMonths)).toBe('5 meses');
+    expect(formatRraMonths(1)).toBe('1 mês');
+
+    // Filtrando apenas anos-calendário anteriores ao ano da data-base (2024)
+    const rraPrior = computeRraMonths(
+      st.parcels,
+      { ...st.fazendaPublica, rraApenasAnosAnteriores: true },
+      st.caseInfo.baseDate
+    );
+    expect(rraPrior.autoMonths).toBe(4);
+    expect(rraPrior.effectiveMonths).toBe(4);
+    expect(rraPrior.lastMonth).toBe('2023-12');
+
+    // Modo manual
+    const rraManual = computeRraMonths(
+      st.parcels,
+      { ...st.fazendaPublica, rraMesesModo: 'MANUAL', rraMesesManual: 36 },
+      st.caseInfo.baseDate
+    );
+    expect(rraManual.autoMonths).toBe(5);
+    expect(rraManual.effectiveMonths).toBe(36);
+  });
+
+  it('normaliza estado legado sem fazendaPublica e exporta dados fiscais / RRA quando ativados', () => {
+    const legacy = JSON.parse(JSON.stringify(createInitialState()));
+    delete legacy.fazendaPublica;
+    const norm = normalizeState(legacy);
+    expect(norm.fazendaPublica.enabled).toBe(false);
+    expect(norm.exportOptions.showFazendaPublica).toBe(true);
+
+    // Se recolhimentoIR = false, tributacaoRRA é forçado a false na normalização
+    const inconsistent = JSON.parse(JSON.stringify(norm));
+    inconsistent.fazendaPublica = {
+      enabled: true,
+      naturezaVerba: 'INDENIZATORIA',
+      alimentar: false,
+      recolhimentoIR: false,
+      tributacaoRRA: true,
+      rraMesesModo: 'AUTO',
+      rraMesesManual: 0,
+    };
+    const fixed = normalizeState(inconsistent);
+    expect(fixed.fazendaPublica.tributacaoRRA).toBe(false);
+
+    // Exportação com Fazenda Pública + RRA ativados
+    const st = createInitialState();
+    st.caseInfo.baseDate = '2024-04-05';
+    st.regimes = [ipcaOnly];
+    st.defaultRegimeId = 'r';
+    st.parcels = [
+      { id: '1', description: 'Parcela 01/2023', category: 'PRINCIPAL', date: '2023-01-10', amount: 1000, regimeId: 'r' },
+      { id: '2', description: 'Parcela 02/2023', category: 'PRINCIPAL', date: '2023-02-10', amount: 1000, regimeId: 'r' },
+    ];
+    st.fazendaPublica = {
+      enabled: true,
+      naturezaVerba: 'REMUNERATORIA',
+      alimentar: true,
+      recolhimentoIR: true,
+      tributacaoRRA: true,
+      rraMesesModo: 'AUTO',
+      rraMesesManual: 0,
+    };
+    const res = runCalculation(st, db);
+    const sheets = buildExportRows(st, res, db);
+    expect(sheets.header).toContainEqual(['Natureza da verba', 'Remuneratória']);
+    expect(sheets.header).toContainEqual(['Natureza alimentar', 'Sim']);
+    expect(sheets.header).toContainEqual(['Recolhimento de IR', 'Sim']);
+    expect(sheets.header.some((r) => r[0] === 'Quantidade de meses (RRA)' && String(r[1]).startsWith('2 meses'))).toBe(
+      true
+    );
+
+    // Desativado em exportOptions -> não sai na exportação
+    st.exportOptions.showFazendaPublica = false;
+    const hiddenSheets = buildExportRows(st, res, db);
+    expect(hiddenSheets.header.some((r) => r[0] === 'Natureza da verba')).toBe(false);
+  });
+});
+
 

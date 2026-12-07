@@ -187,7 +187,7 @@ export const CloudIndicesModal: React.FC<Props> = ({
           <div>
             <div className="card" style={{ marginBottom: 16 }}>
               <div className="card-title">Identificador do cálculo</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
                 <span className="calc-id-code" style={{ fontSize: 20 }}>{state.calcId}</span>
                 <span className="field-hint">
                   {cloudStatus === 'SAVED'
@@ -197,9 +197,30 @@ export const CloudIndicesModal: React.FC<Props> = ({
                       : 'Ainda não salvo na nuvem.'}
                 </span>
               </div>
+              {cloudStatus !== 'NEVER' && (
+                <div className="cloud-direct-link">
+                  <strong>Link de acesso:</strong>{' '}
+                  <a
+                    href={calcLink(state.calcId)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="report-calc-link"
+                  >
+                    {calcLink(state.calcId)}
+                  </a>
+                </div>
+              )}
               {state.basedOn && (
                 <div className="field-hint" style={{ marginTop: 0, marginBottom: 8 }}>
-                  Elaborado a partir do cálculo <span className="calc-id-code">{state.basedOn.id}</span>
+                  Elaborado a partir do cálculo{' '}
+                  <a
+                    href={calcLink(state.basedOn.id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="calc-id-code report-calc-origin-link"
+                  >
+                    {state.basedOn.id}
+                  </a>
                   {state.basedOn.savedAt ? ` (salvo em ${new Date(state.basedOn.savedAt).toLocaleString('pt-BR')})` : ''}.
                 </div>
               )}
