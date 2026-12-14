@@ -7,6 +7,7 @@ import {
   Moon,
   Scale,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   RotateCcw,
 } from 'lucide-react';
@@ -33,8 +34,21 @@ import { FinesFeesTab } from './components/FinesFeesTab';
 import { ReportTab } from './components/ReportTab';
 import { CloudIndicesModal } from './components/CloudIndicesModal';
 import { FeeHighlightPanel } from './components/FeeHighlightPanel';
+import { StartScreen } from './components/StartScreen';
+import { AiWizard } from './components/AiWizard';
 
 const STORAGE_KEY = 'calc_jur_davi_state_v1';
+const START_SEEN_KEY = 'calc_jur_start_seen';
+
+/** A tela de entrada aparece uma vez por sessão, salvo quando se abre um cálculo pelo link. */
+function shouldShowStart(): boolean {
+  if (/[#&]c=/.test(window.location.hash)) return false;
+  try {
+    return sessionStorage.getItem(START_SEEN_KEY) !== '1';
+  } catch {
+    return true;
+  }
+}
 
 /** Reatribui ao regime padrão parcelas e verbas cujo regime deixou de existir. */
 function reconcileRegimes(state: CalculationState): CalculationState {
@@ -69,6 +83,17 @@ export default function App() {
   const [dbError, setDbError] = useState<string>('');
   const [activeTab, setActiveTab] = useState<TabKey>('PARCELS');
   const [modalMode, setModalMode] = useState<'CLOUD' | 'INDICES' | null>(null);
+  const [showStart, setShowStart] = useState<boolean>(shouldShowStart);
+  const [aiOpen, setAiOpen] = useState(false);
+
+  const leaveStart = () => {
+    setShowStart(false);
+    try {
+      sessionStorage.setItem(START_SEEN_KEY, '1');
+    } catch {
+      // sem armazenamento
+    }
+  };
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       const saved = localStorage.getItem('calc_jur_theme');
@@ -217,6 +242,36 @@ export default function App() {
     }
   };
 
+  const aiWizard = aiOpen && (
+    <AiWizard
+      currentState={state}
+      currentSaved={cloudStatus === 'SAVED'}
+      onApply={(next, summary) => {
+        setState(reconcileRegimes(next));
+        setAiOpen(false);
+        leaveStart();
+        setActiveTab('CASE');
+        setCloudMsg(summary);
+      }}
+      onClose={() => setAiOpen(false)}
+    />
+  );
+
+  if (showStart) {
+    const hasCurrent = state.parcels.length > 0 || !!state.caseInfo.processNumber;
+    return (
+      <>
+        <StartScreen
+          hasCurrent={hasCurrent}
+          currentLabel={`${state.title} (${state.parcels.length} parcela(s))`}
+          onManual={leaveStart}
+          onAi={() => setAiOpen(true)}
+        />
+        {aiWizard}
+      </>
+    );
+  }
+
   return (
     <div className="app-shell">
       {/* Barra superior */}
@@ -242,6 +297,14 @@ export default function App() {
             >
               <span className={`dot ${cloudStatus === 'SAVED' ? 'saved' : cloudStatus === 'DIRTY' ? 'dirty' : ''}`} />
               <span className="calc-id-code">{state.calcId}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setAiOpen(true)}
+              title="Ler o PDF do processo e sugerir os dados do cálculo"
+            >
+              <Sparkles size={14} /> Preencher com IA
             </button>
             <button
               type="button"
@@ -479,6 +542,7 @@ export default function App() {
           onClose={() => setModalMode(null)}
         />
       )}
+      {aiWizard}
     </div>
   );
 }

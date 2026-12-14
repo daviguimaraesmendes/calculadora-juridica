@@ -52,49 +52,64 @@ interface PdfItem {
   w: number;
 }
 
-async function readPdf(file: File): Promise<ImportSource> {
+async function openPdf(file: File) {
   const pdfjs = await import('pdfjs-dist');
   const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const data = new Uint8Array(await file.arrayBuffer());
-  const doc = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
+  return pdfjs.getDocument({ data, isEvalSupported: false }).promise;
+}
 
+/** Linhas de uma página, com as células separadas pelos espaços horizontais do PDF. */
+async function pageRows(page: { getTextContent: () => Promise<{ items: unknown[] }> }) {
+  const content = await page.getTextContent();
+  const items: PdfItem[] = [];
+  let chars = 0;
+  for (const it of content.items as Array<{ str?: string; transform?: number[]; width?: number }>) {
+    if (!it.str || !it.transform || !it.str.trim()) continue;
+    items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0 });
+    chars += it.str.length;
+  }
+  // Agrupa por linha (mesma coordenada vertical, com tolerância)
+  items.sort((a, b) => b.y - a.y || a.x - b.x);
+  const grouped: PdfItem[][] = [];
+  for (const it of items) {
+    const last = grouped[grouped.length - 1];
+    if (last && Math.abs(last[0].y - it.y) <= 3) last.push(it);
+    else grouped.push([it]);
+  }
+  const rows: string[][] = [];
+  for (const g of grouped) {
+    g.sort((a, b) => a.x - b.x);
+    const cells: string[] = [];
+    let cur = '';
+    let lastEnd = -Infinity;
+    for (const it of g) {
+      const gap = it.x - lastEnd;
+      if (cur && gap > 6) {
+        cells.push(cur.trim());
+        cur = it.str;
+      } else {
+        cur += (cur && gap > 1.5 ? ' ' : '') + it.str;
+      }
+      lastEnd = it.x + it.w;
+    }
+    if (cur.trim()) cells.push(cur.trim());
+    rows.push(cells);
+  }
+  return { rows, chars };
+}
+
+async function readPdf(file: File): Promise<ImportSource> {
+  const doc = await openPdf(file);
   const rows: Cell[][] = [];
   const lines: string[] = [];
   let chars = 0;
   for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
     const page = await doc.getPage(pageNo);
-    const content = await page.getTextContent();
-    const items: PdfItem[] = [];
-    for (const it of content.items as Array<{ str?: string; transform?: number[]; width?: number }>) {
-      if (!it.str || !it.transform || !it.str.trim()) continue;
-      items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0 });
-      chars += it.str.length;
-    }
-    // Agrupa por linha (mesma coordenada vertical, com tolerância)
-    items.sort((a, b) => b.y - a.y || a.x - b.x);
-    const grouped: PdfItem[][] = [];
-    for (const it of items) {
-      const last = grouped[grouped.length - 1];
-      if (last && Math.abs(last[0].y - it.y) <= 3) last.push(it);
-      else grouped.push([it]);
-    }
-    for (const g of grouped) {
-      g.sort((a, b) => a.x - b.x);
-      const cells: string[] = [];
-      let cur = '';
-      let lastEnd = -Infinity;
-      for (const it of g) {
-        const gap = it.x - lastEnd;
-        if (cur && gap > 6) {
-          cells.push(cur.trim());
-          cur = it.str;
-        } else {
-          cur += (cur && gap > 1.5 ? ' ' : '') + it.str;
-        }
-        lastEnd = it.x + it.w;
-      }
-      if (cur.trim()) cells.push(cur.trim());
+    const r = await pageRows(page);
+    chars += r.chars;
+    for (const cells of r.rows) {
       rows.push(cells);
       lines.push(cells.join('  '));
     }
@@ -105,6 +120,31 @@ async function readPdf(file: File): Promise<ImportSource> {
       ? 'O PDF não tem camada de texto (provavelmente digitalizado). Aplique OCR antes de importar.'
       : undefined;
   return { kind: 'PDF', fileName: file.name, tables: [{ name: 'PDF', rows }], lines, warning };
+}
+
+/** Texto de cada página de um PDF (para o preenchimento com IA). */
+export interface PdfPageText {
+  /** Arquivo de origem */
+  fileName: string;
+  /** Número da página no arquivo (1, 2, ...) */
+  page: number;
+  text: string;
+}
+
+export async function readPdfPages(
+  file: File,
+  onProgress?: (done: number, total: number) => void
+): Promise<PdfPageText[]> {
+  const doc = await openPdf(file);
+  const out: PdfPageText[] = [];
+  for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
+    const page = await doc.getPage(pageNo);
+    const r = await pageRows(page);
+    out.push({ fileName: file.name, page: pageNo, text: r.rows.map((c) => c.join('  ')).join('\n') });
+    onProgress?.(pageNo, doc.numPages);
+  }
+  await doc.destroy();
+  return out;
 }
 
 // ---------------------------------------------------------------------------
