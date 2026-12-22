@@ -109,6 +109,8 @@ export function autoSelectPages(pages: PageInfo[], smallLimit = 30): Set<number>
 export function maskPersonalData(text: string): string {
   return text
     .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, '[CNPJ]')
+    // CNPJ alfanumérico (IN RFB nº 2.229/2024)
+    .replace(/\b[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}\/[0-9A-Z]{4}-\d{2}\b/gi, '[CNPJ]')
     .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '[CPF]')
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[E-MAIL]')
     .replace(/\(\d{2}\)\s?9?\d{4}-?\d{4}\b|\b9\d{4}-\d{4}\b/g, '[TELEFONE]');

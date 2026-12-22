@@ -37,7 +37,9 @@ export function parseMoney(raw: unknown): number | null {
   } else if (lastDot >= 0) {
     const parts = s.split('.');
     // "1.234.567" ou "1.500" com grupo de 3 dígitos = milhar brasileiro
-    const looksThousands = parts.length > 2 || (parts.length === 2 && parts[1].length === 3);
+    // ("0.125" e "1234.567" são decimais: grupo de milhar não começa com zero nem tem 4 dígitos)
+    const looksThousands =
+      parts.length > 2 || (parts[1].length === 3 && parts[0].length <= 3 && !/^0*$/.test(parts[0]));
     normalized = looksThousands ? s.replace(/\./g, '') : s;
   } else {
     normalized = s;
@@ -120,6 +122,18 @@ export function findMoneyInText(text: string): number[] {
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     const v = parseMoney(m[0].replace(/\s(?=\d{3})/g, '.'));
+    if (v !== null) out.push(v);
+  }
+  return out;
+}
+
+/** Percentuais presentes em um texto livre: com sinal de % ou com casas decimais. */
+export function findPercentsInText(text: string): number[] {
+  const out: number[] = [];
+  const re = /[-−–]?\s?\d+(?:[.,]\d+)?\s*%|[-−–]?\d+[.,]\d+/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    const v = parsePercent(m[0]);
     if (v !== null) out.push(v);
   }
   return out;

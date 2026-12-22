@@ -206,7 +206,48 @@ export interface SingleAmountResult {
   warnings: string[];
   /** Notas de auditoria (ex.: comparação com o teto da SELIC) */
   notes: string[];
+  /** Fatores acumulados, para decompor o saldo em capital, juros e SELIC (imputação do art. 354 do CC) */
+  parts: AccrualParts;
 }
+
+/** Fatores decimais acumulados entre as duas datas, sobre o capital corrigido. */
+export interface AccrualParts {
+  /** Fator de correção monetária (sem a SELIC englobada) */
+  correction: number;
+  /** Juros simples anteriores ao início da SELIC (ou todos, se a SELIC não incidiu) */
+  simpleBeforeSelic: number;
+  /** Juros simples posteriores ao início da SELIC */
+  simpleAfterSelic: number;
+  /** Fator dos juros compostos (1 = sem juros compostos) */
+  compoundFactor: number;
+  /** O mesmo fator no início da SELIC */
+  compoundAtSelicStart: number;
+  compensatory: number;
+  selicSimple: number;
+  /** Fator da SELIC composta (1 = sem SELIC composta) */
+  selicCompoundFactor: number;
+  selicStarted: boolean;
+  /** Base da SELIC sobre o capital corrigido: 1 ou 1 + juros anteriores (valor consolidado) */
+  selicBase: number;
+  selicConsolidated: boolean;
+}
+
+const NEUTRAL_PARTS: AccrualParts = {
+  correction: 1,
+  simpleBeforeSelic: 0,
+  simpleAfterSelic: 0,
+  compoundFactor: 1,
+  compoundAtSelicStart: 1,
+  compensatory: 0,
+  selicSimple: 0,
+  selicCompoundFactor: 1,
+  selicStarted: false,
+  selicBase: 1,
+  selicConsolidated: false,
+};
+
+/** Termo inicial que nunca chega: só correção monetária, sem juros em nenhuma competência */
+export const NO_INTEREST = '9999-12-31';
 
 /** Acumulador de uma faixa com teto pela SELIC (EC 136/2025). */
 interface CapTracker {
@@ -240,7 +281,9 @@ export function calculateSingleAmount(
   endDate: string,
   interestStartDate: string,
   regime: UpdateRegime | undefined,
-  ctx: CalcContext
+  ctx: CalcContext,
+  /** Substitui a regra do regime para o mês inicial e o final (cálculo em etapas) */
+  monthRule?: { includeStart?: boolean; includeEnd?: boolean }
 ): SingleAmountResult {
   const identity: SingleAmountResult = {
     correctionFactor: 1,
@@ -253,6 +296,7 @@ export function calculateSingleAmount(
     months: [],
     warnings: [],
     notes: [],
+    parts: NEUTRAL_PARTS,
   };
   if (
     !regime ||
@@ -271,8 +315,8 @@ export function calculateSingleAmount(
   const warnings: string[] = [];
   const details: MonthDetail[] = [];
   const proRata = regime.proRataMode === 'PRO_RATA_DIE';
-  const includeStart = regime.includeStartMonth ?? true;
-  const includeEnd = regime.includeEndMonth ?? false;
+  const includeStart = monthRule?.includeStart ?? regime.includeStartMonth ?? true;
+  const includeEnd = monthRule?.includeEnd ?? regime.includeEndMonth ?? false;
 
   const is = parseYMD(interestStartDate || startDate) || parseYMD(startDate)!;
   const interestStartYm = toYM(is.y, is.m);
@@ -284,6 +328,8 @@ export function calculateSingleAmount(
   let selicSimple = 0;
   let selicCompound = 1;
   let interestBeforeSelic: number | null = null;
+  let simpleAtSelicStart = 0;
+  let compoundAtSelicStart = 1;
   let consolidatedSelic = false;
   let gapMonths = 0;
   let missingMonths = 0;
@@ -314,7 +360,11 @@ export function calculateSingleAmount(
       correctionFactor /= c.corrIntFactor;
       simpleInterest -= c.simple;
       compoundInterestFactor /= c.compound;
-      if (interestBeforeSelic === null) interestBeforeSelic = simpleInterest + (compoundInterestFactor - 1);
+      if (interestBeforeSelic === null) {
+        interestBeforeSelic = simpleInterest + (compoundInterestFactor - 1);
+        simpleAtSelicStart = simpleInterest;
+          compoundAtSelicStart = compoundInterestFactor;
+      }
       selicSimple += c.selicSum;
       let cf = c.factorBefore;
       let acc = c.selicBefore;
@@ -412,6 +462,8 @@ export function calculateSingleAmount(
       if (selicWeight > 0) {
         if (interestBeforeSelic === null) {
           interestBeforeSelic = simpleInterest + (compoundInterestFactor - 1);
+          simpleAtSelicStart = simpleInterest;
+          compoundAtSelicStart = compoundInterestFactor;
           consolidatedSelic = period.selicBase === 'CONSOLIDATED';
         }
         const r = getSeriesRate('SELIC', slot.ym, ctx);
@@ -561,6 +613,19 @@ export function calculateSingleAmount(
     months: details,
     warnings,
     notes,
+    parts: {
+      correction: correctionFactor,
+      simpleBeforeSelic: interestBeforeSelic === null ? simpleInterest : simpleAtSelicStart,
+      simpleAfterSelic: interestBeforeSelic === null ? 0 : simpleInterest - simpleAtSelicStart,
+      compoundFactor: compoundInterestFactor,
+      compoundAtSelicStart: interestBeforeSelic === null ? compoundInterestFactor : compoundAtSelicStart,
+      compensatory: compensatorySum,
+      selicSimple,
+      selicCompoundFactor: selicCompound,
+      selicStarted: interestBeforeSelic !== null,
+      selicBase: consolidatedSelic && interestBeforeSelic !== null ? 1 + interestBeforeSelic : 1,
+      selicConsolidated: consolidatedSelic,
+    },
   };
 }
 
@@ -645,7 +710,9 @@ export function runCalculation(
     for (const w of structural) {
       if (globalWarnings.length < 12) globalWarnings.push(`${pr.parcel.description || 'Parcela'}: ${w}`);
     }
-    if (baseDate && pr.parcel.date && pr.parcel.date > baseDate) {
+    if (!pr.parcel.date) {
+      globalWarnings.push(`${pr.parcel.description || 'Parcela'}: sem data (não atualizada).`);
+    } else if (baseDate && pr.parcel.date > baseDate) {
       globalWarnings.push(
         `${pr.parcel.description || 'Parcela'}: data posterior à data-base (não atualizada).`
       );
@@ -672,7 +739,24 @@ export function runCalculation(
     for (const pr of payments) {
       const effect = imp.effectById.get(pr.parcel.id);
       const row = imp.rows.find((r) => r.paymentId === pr.parcel.id);
-      if (effect === undefined || !row) continue;
+      if (effect === undefined || !row) {
+        // Sem data ou posterior à data-base: fora da imputação, não reduz o débito nesta data-base
+        pr.correctedAmount = 0;
+        pr.correctionFactor = 0;
+        pr.correctionDelta = 0;
+        pr.interestAmount = 0;
+        pr.compensatoryAmount = 0;
+        pr.totalInterestRatePercent = 0;
+        pr.subtotal = 0;
+        pr.signedSubtotal = 0;
+        pr.months = [];
+        if (pr.amountInReais > 0) {
+          const why = pr.parcel.date ? 'pagamento posterior à data-base' : 'pagamento sem data';
+          pr.notes = [`Não imputado: ${why}.`];
+          globalWarnings.push(`${pr.parcel.description || 'Pagamento'}: ${why}, não imputado (art. 354 do CC).`);
+        }
+        continue;
+      }
       pr.correctedAmount = effect;
       pr.interestAmount = 0;
       pr.compensatoryAmount = 0;
@@ -739,9 +823,9 @@ export function runCalculation(
             ],
           }
         : fallbackRegime;
-      // Só correção: termo inicial dos juros na data-base, para que nenhuma faixa acrescente juros
+      // Só correção: termo inicial dos juros inalcançável, para que nenhuma faixa acrescente juros
       // (faixas SELIC com índice prévio usam esse índice; sem ele, a SELIC é o único fator)
-      const calc = calculateSingleAmount(nominal, caseValueFrom, baseDate, baseDate, regime, ctx);
+      const calc = calculateSingleAmount(nominal, caseValueFrom, baseDate, NO_INTEREST, regime, ctx);
       const how = key ? seriesLabel(key, ctx) : `correção do regime padrão (${regime?.name || '–'}), sem juros`;
       out = {
         value: calc.correctedAmount,

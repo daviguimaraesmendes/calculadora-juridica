@@ -160,7 +160,14 @@ export const CloudIndicesModal: React.FC<Props> = ({
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        onImportState(normalizeState(JSON.parse(String(reader.result))));
+        const next = normalizeState(JSON.parse(String(reader.result)));
+        if (
+          state.parcels.length > 0 &&
+          cloudStatus !== 'SAVED' &&
+          !window.confirm('Importar o arquivo? O cálculo atual tem alterações não salvas e será substituído neste navegador.')
+        )
+          return;
+        onImportState(next);
         setStatus('Arquivo JSON importado com sucesso.');
       } catch (err: any) {
         setStatus(err.message || 'Erro ao ler arquivo JSON.');

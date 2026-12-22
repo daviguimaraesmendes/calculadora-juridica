@@ -30,7 +30,7 @@ export const AI_PROVIDERS: Record<AiProviderId, AiProviderMeta> = {
     steps: [
       'Acesse aistudio.google.com/apikey e entre com uma conta Google.',
       'Clique em "Create API key" (Criar chave de API). Se pedir, aceite os termos e deixe o Google criar um projeto.',
-      'Copie a chave, que começa com "AIza", e cole no campo ao lado. Não é preciso cadastrar cartão.',
+      'Copie a chave (em geral, começa com "AIza") e cole no campo ao lado. Não é preciso cadastrar cartão.',
     ],
     privacy:
       'No plano gratuito, os termos do Google permitem usar o conteúdo enviado para melhorar os produtos. Para processos sigilosos, ative o faturamento no projeto (plano pago, de custo baixo nesse volume), marque "ocultar CPF/CNPJ" ou use a opção sem chave com uma conta institucional.',

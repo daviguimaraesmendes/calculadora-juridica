@@ -38,6 +38,7 @@ import {
   periodRange,
   printableBasedOn,
   printableCalcId,
+  splitName,
   usedRegimes,
 } from '../engine/exporters';
 import {
@@ -170,6 +171,11 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
   const [cloudErr, setCloudErr] = useState('');
 
   const run = async (label: string, fn: () => void | Promise<void>) => {
+    // Sem a base de índices, os valores sairiam sem correção
+    if (!db) {
+      setCloudErr('Os índices oficiais ainda não foram carregados. Aguarde alguns segundos ou recarregue a página.');
+      return;
+    }
     setBusy(label);
     setCloudErr('');
     try {
@@ -183,6 +189,8 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
         }
       }
       await fn();
+    } catch (e: any) {
+      setCloudErr(`Falha ao gerar o arquivo (${e?.message || 'erro desconhecido'}). Tente de novo.`);
     } finally {
       setBusy('');
     }
@@ -590,7 +598,7 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
             <p className="field-hint" style={{ marginTop: 0 }}>
               Débito vencido apurado na data de cada pagamento; o valor pago quita primeiro os juros vencidos e
               depois o capital, das parcelas mais antigas para as mais recentes. Juros vencidos não pagos seguem
-              apenas com correção monetária.
+              apenas com correção monetária, salvo capitalização ou consolidação prevista no regime.
             </p>
             <div className="table-wrap">
               <table className="dm-table" style={{ fontSize: 12 }}>
@@ -666,7 +674,7 @@ export const ReportTab: React.FC<Props> = ({ state, result, db, onExportOptionsC
                         fr.splits.map((sp) => (
                           <tr key={sp.split.id} style={{ background: 'var(--dm-paper-tint)' }}>
                             <td style={{ paddingLeft: 28, fontSize: 12 }}>
-                              ↳ {sp.split.partyName} ({sp.split.role === 'EXEQUENTE' ? 'a cargo do exequente' : sp.split.role === 'TERCEIRO' ? 'terceiro' : 'a cargo do executado'})
+                              ↳ {splitName(sp.split, opts)} ({sp.split.role === 'EXEQUENTE' ? 'a cargo do exequente' : sp.split.role === 'TERCEIRO' ? 'terceiro' : 'a cargo do executado'})
                             </td>
                             <td style={{ fontSize: 12 }}>Cota de {sp.split.sharePercent}% (sem compensação – art. 85, § 14, CPC)</td>
                             <td></td>

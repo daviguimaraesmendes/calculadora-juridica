@@ -11,7 +11,7 @@ import type {
   UpdateRegime,
   PaymentMethod,
 } from '../types/calculator';
-import { generateBatchSeries, parseSpreadsheetPaste } from '../engine/batchParser';
+import { generateBatchSeries, MAX_BATCH, parseSpreadsheetPaste } from '../engine/batchParser';
 import { formatBRL, formatDateBR, formatFactor, formatPercent } from '../utils/format';
 import { parseMoney } from '../utils/parse';
 import { ImportWizard } from './ImportWizard';
@@ -141,6 +141,11 @@ export const ParcelsTab: React.FC<Props> = ({
     });
     if (generated.length > 0) {
       onChange([...parcels, ...generated]);
+    }
+    if (generated.length >= MAX_BATCH) {
+      window.alert(
+        `Geradas ${generated.length} parcelas, até ${formatDateBR(generated[generated.length - 1].date)}: é o limite por lote. Gere outro lote para o período restante.`
+      );
     }
   };
 
@@ -475,7 +480,7 @@ export const ParcelsTab: React.FC<Props> = ({
               </div>
             </div>
             <div className="field">
-              <label>Cole as linhas (Data [TAB ou ;] Valor [TAB ou ;] Descrição opcional)</label>
+              <label>Cole as linhas: data, valor e descrição opcional (separados por TAB, ponto e vírgula, vírgula ou espaço)</label>
               <textarea
                 rows={6}
                 value={pasteText}

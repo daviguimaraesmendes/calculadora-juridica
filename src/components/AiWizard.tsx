@@ -47,7 +47,7 @@ import {
   type AiModelOption,
   type AiProviderId,
 } from '../utils/aiProviders';
-import { formatBRL, formatDateBR } from '../utils/format';
+import { formatBRL, formatDateBR, todayISO } from '../utils/format';
 
 interface Props {
   currentState: CalculationState;
@@ -240,7 +240,8 @@ export const AiWizard: React.FC<Props> = ({ currentState, currentSaved, onApply,
     }
   };
 
-  const baseDate = currentState.caseInfo.baseDate;
+  // Cálculo novo começa com a data-base de hoje
+  const baseDate = target === 'NEW' ? todayISO() : currentState.caseInfo.baseDate;
   const localWarnings = useMemo(() => (extraction ? reviewWarnings(extraction, baseDate) : []), [extraction, baseDate]);
   const selectedCount = Object.values(sel).filter(Boolean).length;
 

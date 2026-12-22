@@ -217,8 +217,14 @@ def main() -> int:
                 values = {k: v for k, v in values.items() if k < current_ym}
             if not values:
                 raise RuntimeError("série vazia")
+            # A fonte às vezes devolve uma janela vazia: mês já publicado nunca some da base
+            previous = existing.get("series", {}).get(key, {})
+            lost = [ym for ym in previous if ym not in values]
+            if lost:
+                print(f"::warning::{key}: {len(lost)} mês(es) ausente(s) na fonte, mantidos da versão anterior")
+                values = {**{ym: previous[ym] for ym in lost}, **values}
         except Exception as exc:  # noqa: BLE001
-            print(f"  AVISO: erro em {key}: {exc} (mantida a versão anterior)", file=sys.stderr)
+            print(f"::warning::erro em {key}: {exc} (mantida a versão anterior)")
             errors.append(key)
             values = existing.get("series", {}).get(key, {})
 
