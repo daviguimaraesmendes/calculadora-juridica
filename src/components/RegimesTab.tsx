@@ -14,6 +14,7 @@ import { PRESET_REGIMES, blankPeriod, cloneRegime } from '../engine/presets';
 import { makeSeriesContext } from '../engine/series';
 import { SeriesSelect } from './SeriesSelect';
 import { CustomSeriesPanel } from './CustomSeriesPanel';
+import { FazendaRegimePanel } from './FazendaRegimePanel';
 
 interface Props {
   regimes: UpdateRegime[];
@@ -56,10 +57,8 @@ export const RegimesTab: React.FC<Props> = ({
     return set;
   }, [regimes]);
 
-  const addFromPreset = (presetId: string) => {
-    const found = PRESET_REGIMES.find((p) => p.id === presetId);
-    if (!found) return;
-    const cloned = cloneRegime(found);
+  const addFromModel = (model: UpdateRegime) => {
+    const cloned = cloneRegime(model);
     onChange([...regimes, cloned], defaultRegimeId || cloned.id);
   };
 
@@ -166,13 +165,15 @@ export const RegimesTab: React.FC<Props> = ({
           <strong style={{ color: 'var(--dm-ink)' }}>Adicionar a partir de modelos prontos:</strong>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {PRESET_REGIMES.map((p) => (
-              <button key={p.id} type="button" className="btn btn-sm" onClick={() => addFromPreset(p.id)} title={p.description}>
+              <button key={p.id} type="button" className="btn btn-sm" onClick={() => addFromModel(p)} title={p.description}>
                 <Plus size={13} /> {p.name.split('(')[0].trim()}
               </button>
             ))}
           </div>
         </div>
       </div>
+
+      <FazendaRegimePanel onAdd={addFromModel} />
 
       <CustomSeriesPanel series={customSeries} db={db} usedKeys={usedKeys} onChange={onChangeCustomSeries} />
 
@@ -483,6 +484,12 @@ const PeriodEditor: React.FC<{
             <input type="checkbox" checked={!!period.capBySelic} onChange={(e) => onPatch({ capBySelic: e.target.checked })} />
             <span>Limitar à SELIC do período (o que for menor – EC 136/2025)</span>
           </label>
+        )}
+        {!isSelic && period.capBySelic && (
+          <span className="field-hint">
+            Contra a Fazenda Pública, este critério vale a partir da expedição do precatório ou da RPV. Antes
+            dela, o índice está em aberto no STF (Tema 1.484).
+          </span>
         )}
         {isSelic && (
           <span className="field-hint">

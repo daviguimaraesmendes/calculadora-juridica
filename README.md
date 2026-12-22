@@ -9,7 +9,7 @@ Aplicação web estática hospedada no GitHub Pages para atualização monetári
 ## Funcionalidades
 
 - **Identificação do processo, partes e responsável pelo cálculo**: número CNJ, juízo, fase, múltiplos exequentes/executados, marcos temporais e responsável técnico (nome, qualificação, registro, organização, contato), com perfil reutilizável salvo apenas no navegador.
-- **Regimes de correção e juros totalmente configuráveis**: presets prontos (Tema 1368 STJ, transição da Lei nº 14.905/2024, EC nº 113/2021, EC nº 136/2025, SELIC pura, IGP-M + 1% a.m., correção pura por INPC, IPCA-E ou IPCA) e montagem livre de faixas temporais com qualquer índice oficial, taxa fixa (mensal ou anual) ou série personalizada, como correção ou como juros; percentual da série de juros; juros simples ou compostos; compensatórios; SELIC com acumulação simples ou composta, incidência sobre o principal ou sobre o valor consolidado e correção diversa antes do termo inicial dos juros; teto pela SELIC do período (o que for menor, na forma da EC nº 136/2025), com a comparação registrada no demonstrativo; mês cheio (com escolha de aplicar o índice do mês inicial e do mês final) ou pro rata die.
+- **Regimes de correção e juros totalmente configuráveis**: presets prontos (Tema 1368 STJ, transição da Lei nº 14.905/2024, Fazenda Pública antes e depois da expedição do requisitório (EC nº 113/2021 e EC nº 136/2025), SELIC pura, IGP-M + 1% a.m., correção pura por INPC, IPCA-E ou IPCA) e montagem livre de faixas temporais com qualquer índice oficial, taxa fixa (mensal ou anual) ou série personalizada, como correção ou como juros; percentual da série de juros; juros simples ou compostos; compensatórios; SELIC com acumulação simples ou composta, incidência sobre o principal ou sobre o valor consolidado e correção diversa antes do termo inicial dos juros; teto pela SELIC do período (o que for menor, na forma da EC nº 136/2025), com a comparação registrada no demonstrativo; mês cheio (com escolha de aplicar o índice do mês inicial e do mês final) ou pro rata die.
 - **Séries personalizadas**: criação de índices próprios do caso (tabela do tribunal, índice contratual, taxa pactuada variável), edição mês a mês, colagem, taxa constante em intervalo, cópia editável de série oficial e importação de planilha/PDF (variação mensal ou número-índice).
 - **Inclusão de parcelas**: lançamento individual, séries periódicas em lote, colagem de planilha e **importação de arquivos Excel (.xlsx/.xls/.ods/.csv) e PDF de cálculo** (PJe-Calc, contadorias, parte contrária) com detecção automática de colunas e prévia editável.
 - **Abatimentos e pagamentos parciais**: lançados na categoria "Abatimento / Pagamento Parcial", com dois métodos de dedução: atualização em paralelo (débito e pagamentos atualizados até a data-base e subtraídos) ou imputação na data de cada pagamento (arts. 354 e 355 do CC – primeiro nos juros vencidos, depois no capital, das parcelas mais antigas para as mais recentes; juros vencidos não pagos seguem só com correção; na SELIC englobada, a SELIC acumulada conta como juros), com quadro de imputação no demonstrativo e no Excel.
@@ -23,7 +23,20 @@ Aplicação web estática hospedada no GitHub Pages para atualização monetári
 
 ## EC nº 136/2025
 
-O preset "Fazenda Pública – EC 113/2021 → EC 136/2025" aplica IPCA-E + juros da poupança até 08/12/2021, SELIC englobada sobre o valor consolidado de 09/12/2021 a 09/09/2025 e, a partir de 10/09/2025, IPCA + juros simples de 2% a.a. sobre o principal corrigido. Nessa última faixa, correção e juros acumulados são comparados com a SELIC acumulada no mesmo intervalo; se a superarem, aplica-se a SELIC. A opção "Limitar à SELIC do período" pode ser marcada em qualquer faixa de regime personalizado.
+A emenda rege a atualização do requisitório, da expedição do precatório ou da RPV até o pagamento. O painel "Condenação contra a Fazenda Pública", na aba de regimes, pede o devedor e a data de expedição e monta as faixas (`buildFazendaRegime`, em `src/engine/presets.ts`):
+
+| Período | Critério |
+|---|---|
+| Até 08/12/2021 | IPCA-E + juros da poupança |
+| De 09/12/2021 até o marco da EC 136 | SELIC englobada sobre o valor consolidado |
+| Do marco até a expedição | Em aberto no STF (Tema 1.484). O usuário escolhe: SELIC mantida, IPCA-E + poupança ou IPCA + 2% a.a. por extensão |
+| Da expedição em diante, nunca antes do marco | IPCA + juros simples de 2% a.a., com teto pela SELIC do mesmo intervalo |
+
+O marco é setembro de 2025 para a União (EC nº 113/2021, art. 3º, na nova redação; Provimento CNJ nº 207/2025, art. 2º) e 1º/08/2025 para estados, Distrito Federal e municípios (ADCT, art. 97, §§ 16 e 16-A). A opção "Limitar à SELIC do período" pode ser marcada em qualquer faixa de regime personalizado.
+
+Pontos que o modelo não automatiza: (i) o prazo do art. 100, § 5º, da Constituição, em que incide só a correção; (ii) o crédito tributário, que segue apenas a SELIC; (iii) quando o teto se aplica, a SELIC incide sobre a base da faixa anterior, enquanto o Provimento CNJ nº 207/2025 a restringe ao principal.
+
+Cálculos salvos com o modelo antigo não são alterados: neles, IPCA + 2% a.a. corre desde 10/09/2025 mesmo sem requisitório expedido, e convém refazer o regime.
 
 ## Índices oficiais (série histórica integral)
 
