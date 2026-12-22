@@ -2,6 +2,7 @@ import type {
   CalculationState,
   ExportOptions,
   FazendaPublicaInfo,
+  ParcelCategory,
   RegimePeriod,
   ReportSectionId,
   ResponsibleInfo,
@@ -290,6 +291,17 @@ function normalizeRegime(r: Partial<UpdateRegime>, idx: number): UpdateRegime {
   };
 }
 
+const PARCEL_CATEGORIES: ParcelCategory[] = [
+  'PRINCIPAL',
+  'DANO_MATERIAL',
+  'DANO_MORAL',
+  'ALUGUEL_PENSAO',
+  'CUSTAS_RESSARCIMENTO',
+  'ABATIMENTO',
+];
+
+const newId = (prefix: string, i: number) => `${prefix}-${i}-${Math.random().toString(36).slice(2, 8)}`;
+
 /**
  * Normaliza um estado vindo do localStorage, de um .json ou de um Gist (inclusive de versões
  * antigas), preenchendo campos ausentes. Lança erro se o objeto não for um cálculo.
@@ -317,20 +329,45 @@ export function normalizeState(raw: unknown): CalculationState {
     caseInfo: {
       ...base.caseInfo,
       ...s.caseInfo,
-      parties: Array.isArray(s.caseInfo.parties) ? s.caseInfo.parties : base.caseInfo.parties,
+      caseValue: Math.abs(Number(s.caseInfo.caseValue) || 0),
+      parties: Array.isArray(s.caseInfo.parties)
+        ? s.caseInfo.parties
+            .filter((p) => p && typeof p === 'object')
+            .map((p, i) => ({
+              id: p.id || newId('party', i),
+              name: String(p.name ?? ''),
+              document: String(p.document ?? ''),
+              role: p.role === 'EXECUTADO' ? ('EXECUTADO' as const) : ('EXEQUENTE' as const),
+            }))
+        : base.caseInfo.parties,
     },
     regimes,
     defaultRegimeId,
     parcels: Array.isArray(s.parcels)
-      ? s.parcels.filter((p) => p && typeof p === 'object').map((p) => ({
+      ? s.parcels.filter((p) => p && typeof p === 'object').map((p, i) => ({
           ...p,
+          id: p.id || newId('p', i),
+          description: String(p.description ?? ''),
+          date: typeof p.date === 'string' ? p.date : '',
+          category: PARCEL_CATEGORIES.includes(p.category) ? p.category : ('PRINCIPAL' as const),
           amount: Math.abs(Number(p.amount) || 0),
           regimeId: p.regimeId || defaultRegimeId,
         }))
       : [],
-    fines: Array.isArray(s.fines) ? s.fines : [],
+    fines: Array.isArray(s.fines)
+      ? s.fines
+          .filter((f) => f && typeof f === 'object')
+          .map((f, i) => ({ ...f, id: f.id || newId('fine', i), rateOrAmount: Number(f.rateOrAmount) || 0 }))
+      : [],
     fees: Array.isArray(s.fees)
-      ? s.fees.map((f) => ({ ...f, splits: Array.isArray(f.splits) ? f.splits : [] }))
+      ? s.fees
+          .filter((f) => f && typeof f === 'object')
+          .map((f, i) => ({
+            ...f,
+            id: f.id || newId('fee', i),
+            rateOrAmount: Number(f.rateOrAmount) || 0,
+            splits: Array.isArray(f.splits) ? f.splits.filter((x) => x && typeof x === 'object') : [],
+          }))
       : [],
     customSeries: Array.isArray(s.customSeries)
       ? s.customSeries.map((c, i) => ({
@@ -399,6 +436,13 @@ export function duplicateWithNewId(state: CalculationState): CalculationState {
   };
 }
 
+/** Rótulo do rateio de honorários quando o nome das partes não deve aparecer */
+export const SPLIT_ROLE_LABELS: Record<string, string> = {
+  EXECUTADO: 'Executado',
+  EXEQUENTE: 'Exequente',
+  TERCEIRO: 'Terceiro',
+};
+
 /** Cópia do estado sem dados identificadores, para exportar o .json a terceiros. */
 export function stripIdentity(
   state: CalculationState,
@@ -416,6 +460,7 @@ export function stripIdentity(
   if (opts.parties) {
     next.caseInfo.parties = next.caseInfo.parties.map((p) => ({ ...p, name: '', document: '' }));
     next.feeHighlights = (next.feeHighlights || []).map((h) => ({ ...h, holderName: '', holderDocument: '' }));
+    next.fees = next.fees.map((f) => ({ ...f, splits: f.splits.map((s) => ({ ...s, partyName: SPLIT_ROLE_LABELS[s.role] || '' })) }));
   }
   if (opts.process) {
     next.caseInfo.processNumber = '';

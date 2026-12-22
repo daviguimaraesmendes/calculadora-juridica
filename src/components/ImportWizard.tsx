@@ -83,7 +83,7 @@ export const ImportWizard: React.FC<Props> = ({
   const outcome = useMemo(() => {
     if (!source || !table) return null;
     if (source.kind === 'PDF' && pdfMode === 'LINES' && source.lines) {
-      return extractFromLines(source.lines, { valueOrdinal, skipTotals });
+      return extractFromLines(source.lines, { valueOrdinal, skipTotals, valueKind });
     }
     if (!mapping) return null;
     return extractRows(table.rows, mapping, { valueKind, skipTotals });
@@ -173,7 +173,7 @@ export const ImportWizard: React.FC<Props> = ({
               <div className="field">
                 <label>Qual valor da linha usar</label>
                 <select value={valueOrdinal} onChange={(e) => setValueOrdinal(Number(e.target.value))}>
-                  <option value={1}>1º valor monetário da linha</option>
+                  <option value={1}>1º valor da linha</option>
                   <option value={2}>2º valor</option>
                   <option value={3}>3º valor</option>
                   <option value={4}>4º valor</option>

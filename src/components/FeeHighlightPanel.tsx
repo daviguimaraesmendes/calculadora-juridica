@@ -24,6 +24,9 @@ export function formatCpfCnpj(raw: string): string {
   const d = (raw || '').replace(/\D/g, '');
   if (d.length === 11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
   if (d.length === 14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+  // CNPJ alfanumérico: 12 posições com letras ou números e 2 dígitos verificadores
+  const a = (raw || '').toUpperCase().replace(/[.\-/\s]/g, '');
+  if (/^[0-9A-Z]{12}\d{2}$/.test(a)) return a.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/, '$1.$2.$3/$4-$5');
   return raw;
 }
 

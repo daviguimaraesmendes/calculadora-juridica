@@ -37,7 +37,9 @@ import { FeeHighlightPanel } from './components/FeeHighlightPanel';
 import { StartScreen } from './components/StartScreen';
 import { AiWizard } from './components/AiWizard';
 
-const STORAGE_KEY = 'calc_jur_davi_state_v1';
+const STORAGE_KEY = 'calculadora_juridica_state_v1';
+/** Chave usada até dez/2026: lida uma vez, para não perder o cálculo em andamento */
+const LEGACY_STORAGE_KEY = 'calc_jur_davi_state_v1';
 const START_SEEN_KEY = 'calc_jur_start_seen';
 
 /** A tela de entrada aparece uma vez por sessão, salvo quando se abre um cálculo pelo link. */
@@ -69,7 +71,7 @@ type TabKey = 'CASE' | 'REGIMES' | 'PARCELS' | 'FINES_FEES' | 'REPORT';
 export default function App() {
   const [state, setState] = useState<CalculationState>(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
       if (raw) {
         return normalizeState(JSON.parse(raw));
       }
@@ -116,6 +118,7 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch {
       // ignora quota
     }

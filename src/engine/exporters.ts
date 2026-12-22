@@ -2,6 +2,7 @@ import type {
   CalculationResult,
   CalculationState,
   ExportOptions,
+  FeeSplit,
   IndicesDatabase,
   RegimePeriod,
   UpdateRegime,
@@ -9,7 +10,7 @@ import type {
 import { makeSeriesContext, seriesLabel, type SeriesContext } from './series';
 import { downloadFile, formatBRL, formatDateBR, formatYMBR } from '../utils/format';
 import { calcLink, contentHash } from '../utils/cloudCalc';
-import { normalizeSectionOrder } from './state';
+import { normalizeSectionOrder, SPLIT_ROLE_LABELS } from './state';
 import { formatRraMonths } from './calculator';
 
 /** O identificador só sai se a versão na nuvem for idêntica à que está sendo exportada. */
@@ -48,8 +49,13 @@ function pct(n: number): string {
 export function describePaymentMethod(state: CalculationState): string | null {
   if (!state.parcels.some((p) => p.category === 'ABATIMENTO')) return null;
   return state.paymentMethod === 'ART_354'
-    ? 'Imputação na data de cada pagamento (arts. 354 e 355 do CC): primeiro nos juros vencidos, depois no capital, das parcelas mais antigas para as mais recentes; juros vencidos não pagos seguem só com correção monetária. Nas faixas de SELIC englobada, a SELIC acumulada é tratada como juros (art. 406 do CC).'
+    ? 'Imputação na data de cada pagamento (arts. 354 e 355 do CC): primeiro nos juros vencidos, depois no capital, das parcelas mais antigas para as mais recentes; juros vencidos não pagos seguem só com correção monetária, salvo capitalização ou consolidação prevista no regime. Nas faixas de SELIC englobada, a SELIC acumulada é tratada como juros (art. 406 do CC).'
     : 'Atualização em paralelo: débito e pagamentos atualizados até a data-base e os pagamentos atualizados subtraídos do total.';
+}
+
+/** Nome no rateio de honorários; sem autorização para exibir as partes, só a posição processual */
+export function splitName(split: FeeSplit, opts: ExportOptions): string {
+  return opts.showParties && split.partyName ? split.partyName : SPLIT_ROLE_LABELS[split.role] || 'Parte';
 }
 
 const CAP_NOTE = ' – limitado à SELIC do período (se a soma de correção e juros a superar, aplica-se a SELIC)';
@@ -268,7 +274,7 @@ export function buildExportRows(
   const creditorFeeRows: Row[] = [];
   for (const f of result.feesResults) {
     for (const sp of f.splits) {
-      const splitTag = f.splits.length > 1 ? ` – ${sp.split.partyName} (${sp.split.sharePercent}%)` : '';
+      const splitTag = f.splits.length > 1 ? ` – ${splitName(sp.split, opts)} (${sp.split.sharePercent}%)` : '';
       if (sp.split.role === 'EXEQUENTE') {
         creditorFeeRows.push([
           `Honorários a cargo do exequente (vedada compensação, art. 85, § 14, CPC): ${f.fee.name}${splitTag} – ${f.detail}`,
@@ -337,7 +343,7 @@ export function buildExportRows(
                 ? 'terceiro'
                 : 'a cargo do executado';
           finesFees.push([
-            `  ↳ ${sp.split.partyName} (${roleLabel})`,
+            `  ↳ ${splitName(sp.split, opts)} (${roleLabel})`,
             `Cota de ${sp.split.sharePercent}% (sem compensação – art. 85, § 14, CPC)`,
             null,
             round(sp.amount, 2),
@@ -406,7 +412,9 @@ function round(n: number, d: number): number {
 function csvCell(v: string | number | null): string {
   if (v === null || v === undefined) return '';
   if (typeof v === 'number') return String(v).replace('.', ',');
-  return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  // Texto digitado que começa como fórmula sai como texto ao abrir no Excel
+  const s = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+  return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 export function exportCSV(state: CalculationState, result: CalculationResult, db: IndicesDatabase | null) {

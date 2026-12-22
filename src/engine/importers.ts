@@ -1,4 +1,4 @@
-import { findDatesInText, findMoneyInText, parseDateToken, parseMoney, parsePercent } from '../utils/parse';
+import { findDatesInText, findMoneyInText, findPercentsInText, parseDateToken, parseMoney, parsePercent } from '../utils/parse';
 
 export type Cell = string | number | boolean | Date | null;
 
@@ -31,7 +31,11 @@ export async function readImportFile(file: File): Promise<ImportSource> {
 async function readSpreadsheet(file: File): Promise<ImportSource> {
   const XLSX = await import('xlsx');
   const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { type: 'array', cellDates: true, dense: true });
+  // Texto (CSV/TSV): as células ficam como texto e são lidas pelas regras brasileiras. A leitura
+  // automática da biblioteca é americana (10/01/2023 viraria 1º de outubro; 1.234,56 viraria 1,23456).
+  const wb = /\.(csv|tsv|txt)$/i.test(file.name)
+    ? XLSX.read(decodeText(buf), { type: 'string', raw: true, dense: true })
+    : XLSX.read(buf, { type: 'array', cellDates: true, dense: true });
   const tables: SourceTable[] = wb.SheetNames.map((name) => {
     const ws = wb.Sheets[name];
     const rows = XLSX.utils.sheet_to_json<Cell[]>(ws, {
@@ -43,6 +47,18 @@ async function readSpreadsheet(file: File): Promise<ImportSource> {
     return { name, rows: rows.filter((r) => r.some((c) => c !== null && String(c).trim() !== '')) };
   });
   return { kind: 'SPREADSHEET', fileName: file.name, tables: tables.filter((t) => t.rows.length > 0) };
+}
+
+/** UTF-8 (com ou sem BOM), UTF-16 com BOM ou, se os bytes não forem UTF-8 válido, Windows-1252. */
+export function decodeText(buf: ArrayBuffer): string {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(buf);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    return new TextDecoder('windows-1252').decode(buf);
+  }
 }
 
 interface PdfItem {
@@ -160,7 +176,7 @@ export interface ColumnMapping {
 
 function cellText(c: Cell): string {
   if (c === null || c === undefined) return '';
-  if (c instanceof Date) return c.toISOString().slice(0, 10);
+  if (c instanceof Date) return parseDateToken(c) || '';
   return String(c).trim();
 }
 
@@ -192,11 +208,16 @@ export function autoDetectMapping(rows: Cell[][], valueKind: 'MONEY' | 'PERCENT'
   const dateScore = new Array(ncol).fill(0);
   const valueScore = new Array(ncol).fill(0);
   const textScore = new Array(ncol).fill(0);
+  const serialScore = new Array(ncol).fill(0);
   for (const r of sample) {
     for (let c = 0; c < ncol; c++) {
       const v = r[c] ?? null;
       if (v === null || cellText(v) === '') continue;
-      if (parseDateToken(v)) dateScore[c] += 1;
+      if (typeof v === 'number') {
+        // Datas formatadas já chegam como Date: um número solto (ex.: 1500) é valor, não número serial
+        valueScore[c] += 1;
+        if (Number.isInteger(v) && v >= 20000 && v < 80000) serialScore[c] += 1;
+      } else if (parseDateToken(v)) dateScore[c] += 1;
       else if ((valueKind === 'MONEY' ? parseMoney(v) : parsePercent(v)) !== null) valueScore[c] += 1;
       else if (typeof v === 'string' && /[a-zà-ú]{3,}/i.test(v)) textScore[c] += 1;
     }
@@ -212,7 +233,9 @@ export function autoDetectMapping(rows: Cell[][], valueKind: 'MONEY' | 'PERCENT'
     });
     return best;
   };
-  const dateCol = argmax(dateScore);
+  let dateCol = argmax(dateScore);
+  // Sem nenhuma coluna de data reconhecida, aceita a de números seriais do Excel sem formatação
+  if (dateCol < 0) dateCol = argmax(serialScore);
   const headerRow = findHeaderRow(sample, dateCol);
 
   // Coluna de valor: prioriza cabeçalhos típicos ("valor", "original", "principal", "devido")
@@ -299,7 +322,7 @@ export function extractRows(
  */
 export function extractFromLines(
   lines: string[],
-  opts: { valueOrdinal: number; skipTotals: boolean }
+  opts: { valueOrdinal: number; skipTotals: boolean; valueKind?: 'MONEY' | 'PERCENT' }
 ): ImportOutcome {
   const out: ImportedRow[] = [];
   const skipped: ImportOutcome['skipped'] = [];
@@ -312,9 +335,12 @@ export function extractFromLines(
       skipped.push({ index: i, reason: 'linha de total', text });
       return;
     }
-    const values = findMoneyInText(text);
+    const values =
+      opts.valueKind === 'PERCENT'
+        ? findPercentsInText(text.replace(/\b\d{1,2}[/.\-](?:\d{1,2}[/.\-])?\d{2,4}\b/g, ' '))
+        : findMoneyInText(text);
     if (values.length === 0) {
-      skipped.push({ index: i, reason: 'sem valor monetário', text });
+      skipped.push({ index: i, reason: opts.valueKind === 'PERCENT' ? 'sem percentual' : 'sem valor monetário', text });
       return;
     }
     const idx = opts.valueOrdinal > 0 ? opts.valueOrdinal - 1 : values.length + opts.valueOrdinal;
