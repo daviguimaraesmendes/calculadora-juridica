@@ -94,94 +94,6 @@ export const PRESET_REGIMES: UpdateRegime[] = [
     ],
   },
   {
-    id: 'preset-fazenda-ec113',
-    name: 'Fazenda Pública – EC 113/2021 (IPCA-E + Poupança → SELIC)',
-    description:
-      'Até 08/12/2021: IPCA-E + juros da poupança (Tema 810 STF). A partir de 09/12/2021: SELIC englobada (art. 3º da EC 113/2021) sobre o valor consolidado (principal corrigido + juros), na linha do art. 22 da Res. CNJ 303/2019 (redação da Res. CNJ 448/2022).',
-    proRataMode: 'FULL_MONTH',
-    includeStartMonth: true,
-    includeEndMonth: false,
-    defaultInterestStart: 'CITACAO',
-    customInterestDate: '',
-    periods: [
-      period({
-        id: 'p1',
-        label: 'Tema 810 STF / Lei 11.960/2009',
-        endDate: '2021-12-08',
-        correctionIndex: 'IPCA_E',
-        interestType: 'POUPANCA',
-      }),
-      period({
-        id: 'p2',
-        label: 'EC nº 113/2021 (SELIC englobada)',
-        startDate: '2021-12-09',
-        correctionIndex: 'SELIC',
-        interestType: 'SELIC',
-        selicBase: 'CONSOLIDATED',
-      }),
-    ],
-  },
-  {
-    id: 'preset-fazenda-ec136',
-    name: 'Fazenda Pública – EC 113/2021 → EC 136/2025 (IPCA + 2% a.a. ou SELIC, o menor)',
-    description:
-      'Até 08/12/2021: IPCA-E + juros da poupança (Tema 810 STF). De 09/12/2021 a 09/09/2025: SELIC englobada sobre o valor consolidado (EC 113/2021). A partir de 10/09/2025 (EC 136/2025): IPCA + juros simples de 2% a.a. sobre o principal corrigido, limitados à SELIC acumulada no mesmo intervalo – se a soma a superar, aplica-se a SELIC (Provimento CNJ 207/2025).',
-    proRataMode: 'FULL_MONTH',
-    includeStartMonth: true,
-    includeEndMonth: false,
-    defaultInterestStart: 'CITACAO',
-    customInterestDate: '',
-    periods: [
-      period({
-        id: 'p1',
-        label: 'Tema 810 STF / Lei 11.960/2009',
-        endDate: '2021-12-08',
-        correctionIndex: 'IPCA_E',
-        interestType: 'POUPANCA',
-      }),
-      period({
-        id: 'p2',
-        label: 'EC nº 113/2021 (SELIC englobada)',
-        startDate: '2021-12-09',
-        endDate: '2025-09-09',
-        correctionIndex: 'SELIC',
-        interestType: 'SELIC',
-        selicBase: 'CONSOLIDATED',
-      }),
-      period({
-        id: 'p3',
-        label: 'EC nº 136/2025 (IPCA + 2% a.a., teto SELIC)',
-        startDate: '2025-09-10',
-        correctionIndex: 'IPCA',
-        interestType: 'FIXED_ANNUAL',
-        fixedInterestRate: 2,
-        capBySelic: true,
-      }),
-    ],
-  },
-  {
-    id: 'preset-ec136-isolado',
-    name: 'EC 136/2025 – IPCA + 2% a.a. ou SELIC, o menor (desde 10/09/2025)',
-    description:
-      'Regime isolado da EC 136/2025 para créditos ou trechos a partir de 10/09/2025: IPCA + juros simples de 2% a.a.; se a soma superar a SELIC acumulada no intervalo, aplica-se a SELIC. Antes de 10/09/2025 a parcela fica sem faixa (acrescente as faixas anteriores aplicáveis).',
-    proRataMode: 'FULL_MONTH',
-    includeStartMonth: true,
-    includeEndMonth: false,
-    defaultInterestStart: 'PARCEL_DATE',
-    customInterestDate: '',
-    periods: [
-      period({
-        id: 'p1',
-        label: 'EC nº 136/2025 (IPCA + 2% a.a., teto SELIC)',
-        startDate: '2025-09-10',
-        correctionIndex: 'IPCA',
-        interestType: 'FIXED_ANNUAL',
-        fixedInterestRate: 2,
-        capBySelic: true,
-      }),
-    ],
-  },
-  {
     id: 'preset-somente-correcao-inpc',
     name: 'Apenas Correção Monetária – INPC (Custas / Ressarcimentos)',
     description: 'Atualização monetária pura pelo INPC (IBGE), sem juros moratórios.',
@@ -262,5 +174,143 @@ export function cloneRegime(regime: UpdateRegime, newId?: string): UpdateRegime 
       ...p,
       id: `per-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
     })),
+  };
+}
+
+export type FazendaDevedor = 'UNIAO' | 'ESTADO_MUNICIPIO';
+
+/** Critério entre o marco da EC 136/2025 e a expedição do requisitório (STF, Tema 1.484, sem julgamento). */
+export type FazendaCriterioPrevio = 'SELIC' | 'LEGISLACAO' | 'EC136';
+
+export interface FazendaOptions {
+  devedor: FazendaDevedor;
+  /** Data de expedição do precatório ou da RPV (YYYY-MM-DD); vazia se ainda não expedido */
+  expedicao: string;
+  criterioPrevio: FazendaCriterioPrevio;
+}
+
+/**
+ * Início da EC 136/2025: setembro de 2025 para a União (EC 113/2021, art. 3º, na nova redação;
+ * Provimento CNJ 207/2025, art. 2º) e 1º/08/2025 para os demais entes (ADCT, art. 97, § 16).
+ */
+export const EC136_INICIO: Record<FazendaDevedor, string> = {
+  UNIAO: '2025-09-01',
+  ESTADO_MUNICIPIO: '2025-08-01',
+};
+
+function dayBefore(date: string): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function formatDate(date: string): string {
+  return date.split('-').reverse().join('/');
+}
+
+/** Regime de condenação contra a Fazenda Pública, com a EC 136/2025 a partir da expedição. */
+export function buildFazendaRegime({ devedor, expedicao, criterioPrevio }: FazendaOptions): UpdateRegime {
+  const marco = EC136_INICIO[devedor];
+  const expedidoAntesDoMarco = !!expedicao && expedicao <= marco;
+  const inicioEc136 = expedidoAntesDoMarco ? marco : expedicao;
+  const fimPrevio = inicioEc136 ? dayBefore(inicioEc136) : '';
+  const ec136 = { correctionIndex: 'IPCA', interestType: 'FIXED_ANNUAL', fixedInterestRate: 2, capBySelic: true };
+
+  const periods: RegimePeriod[] = [
+    period({
+      id: 'p1',
+      label: 'Tema 810 STF / Lei 11.960/2009',
+      endDate: '2021-12-08',
+      correctionIndex: 'IPCA_E',
+      interestType: 'POUPANCA',
+    }),
+    period({
+      id: 'p2',
+      label: 'EC nº 113/2021 (SELIC englobada)',
+      startDate: '2021-12-09',
+      endDate: dayBefore(marco),
+      correctionIndex: 'SELIC',
+      interestType: 'SELIC',
+      selicBase: 'CONSOLIDATED',
+    }),
+  ];
+
+  if (!expedidoAntesDoMarco) {
+    const previo = { id: 'p3', startDate: marco, endDate: fimPrevio };
+    if (criterioPrevio === 'SELIC') {
+      periods.push(
+        period({
+          ...previo,
+          label: 'Antes da expedição: SELIC mantida (Tema 1.484 STF, pendente)',
+          correctionIndex: 'SELIC',
+          interestType: 'SELIC',
+          selicBase: 'CONSOLIDATED',
+        })
+      );
+    } else if (criterioPrevio === 'LEGISLACAO') {
+      periods.push(
+        period({
+          ...previo,
+          label: 'Antes da expedição: IPCA-E + poupança (Tema 1.484 STF, pendente)',
+          correctionIndex: 'IPCA_E',
+          interestType: 'POUPANCA',
+        })
+      );
+    } else {
+      periods.push(
+        period({
+          ...previo,
+          ...ec136,
+          label: 'Antes da expedição: IPCA + 2% a.a. por extensão (Tema 1.484 STF, pendente)',
+        })
+      );
+    }
+  }
+  if (inicioEc136) {
+    periods.push(
+      period({
+        id: 'p4',
+        label: 'EC nº 136/2025, após a expedição (IPCA + 2% a.a., teto SELIC)',
+        startDate: inicioEc136,
+        ...ec136,
+      })
+    );
+  }
+
+  const previoTexto = {
+    SELIC: 'SELIC mantida',
+    LEGISLACAO: 'IPCA-E + juros da poupança',
+    EC136: 'IPCA + 2% a.a., por extensão da EC 136/2025',
+  }[criterioPrevio];
+  const fundamento =
+    devedor === 'UNIAO'
+      ? 'art. 3º da EC 113/2021, na redação da EC 136/2025'
+      : 'art. 97, §§ 16 e 16-A, do ADCT, na redação da EC 136/2025';
+  const partes = [
+    'Até 08/12/2021: IPCA-E + juros da poupança (Tema 810 STF).',
+    `De 09/12/2021 a ${formatDate(dayBefore(marco))}: SELIC englobada sobre o valor consolidado (EC 113/2021).`,
+  ];
+  if (!expedidoAntesDoMarco) {
+    partes.push(
+      `De ${formatDate(marco)} até ${fimPrevio ? formatDate(fimPrevio) : 'a expedição do requisitório'}: ${previoTexto}, critério adotado na pendência do Tema 1.484 do STF.`
+    );
+  }
+  if (inicioEc136) {
+    partes.push(
+      `Desde ${formatDate(inicioEc136)}${expedidoAntesDoMarco ? '' : ' (expedição)'}: IPCA + juros simples de 2% a.a., limitados à SELIC do mesmo intervalo (${fundamento}).`
+    );
+  }
+
+  const ente = devedor === 'UNIAO' ? 'União' : 'Estado, DF ou Município';
+  return {
+    id: 'preset-fazenda',
+    name: `Fazenda Pública – ${ente} (${expedicao ? `requisitório expedido em ${formatDate(expedicao)}` : 'requisitório não expedido'})`,
+    description: partes.join(' '),
+    proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
+    defaultInterestStart: 'CITACAO',
+    customInterestDate: '',
+    periods,
   };
 }

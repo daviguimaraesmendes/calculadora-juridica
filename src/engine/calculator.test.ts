@@ -17,7 +17,7 @@ import {
   normalizeState,
   stripIdentity,
 } from './state';
-import { blankPeriod } from './presets';
+import { blankPeriod, buildFazendaRegime, PRESET_REGIMES } from './presets';
 import { parseDateToken, parseMoney, parsePercent } from '../utils/parse';
 import { extractFromLines, indexNumbersToRates } from './importers';
 import { buildExportRows, usedRegimes } from './exporters';
@@ -284,6 +284,69 @@ describe('teto pela SELIC (EC 136/2025)', () => {
     const r = calculateSingleAmount(1000, '2024-01-10', '2024-04-05', '2024-01-10', reg, makeCalcContext(db, []));
     // jan por INPC (0,5%); fev–mar: IPCA 2,5% + juros 0,33% > SELIC 2% → SELIC sobre o principal corrigido
     expect(r.subtotal).toBeCloseTo(1005 * 1.02, 6);
+  });
+});
+
+describe('Fazenda Pública: EC 136/2025 só após a expedição', () => {
+  const meses = ['2025-06', '2025-07', '2025-08', '2025-09', '2025-10', '2025-11', '2025-12'];
+  const serie = (v: number) => Object.fromEntries(meses.map((m) => [m, v]));
+  const fazDb: IndicesDatabase = {
+    ...db,
+    series: { IPCA: serie(0.2), IPCA_E: serie(0.3), SELIC: serie(1), POUPANCA: serie(0.5) },
+  };
+  const calc = (r: UpdateRegime) =>
+    calculateSingleAmount(1000, '2025-06-01', '2026-01-05', '2025-06-01', r, makeCalcContext(fazDb, []));
+  const indices = (r: UpdateRegime) => calc(r).months.map((m) => m.correctionIndex);
+
+  it('sem expedição, a SELIC segue até a data-base e a EC 136 não entra', () => {
+    const r = buildFazendaRegime({ devedor: 'UNIAO', expedicao: '', criterioPrevio: 'SELIC' });
+    expect(r.periods.some((p) => p.capBySelic)).toBe(false);
+    expect(r.description).toContain('Tema 1.484');
+    expect(calc(r).subtotal).toBeCloseTo(1070, 6);
+  });
+
+  it('com expedição, a EC 136 começa no mês dela', () => {
+    const r = buildFazendaRegime({ devedor: 'UNIAO', expedicao: '2025-11-03', criterioPrevio: 'SELIC' });
+    expect(indices(r)).toEqual(['SELIC', 'SELIC', 'SELIC', 'SELIC', 'SELIC', 'IPCA', 'IPCA']);
+    // Provimento CNJ 207/2025, art. 2º: IPCA sobre principal e juros somados; 2% a.a. só sobre o principal
+    const ipca = 1.002 ** 2;
+    expect(calc(r).subtotal).toBeCloseTo(1050 * ipca + 1000 * ipca * (2 / 12 / 100) * 2, 6);
+  });
+
+  it('expedido antes do marco: União desde setembro, demais entes desde agosto', () => {
+    const opts = { expedicao: '2024-05-10', criterioPrevio: 'SELIC' as const };
+    const uniao = buildFazendaRegime({ ...opts, devedor: 'UNIAO' });
+    const estado = buildFazendaRegime({ ...opts, devedor: 'ESTADO_MUNICIPIO' });
+    expect(uniao.periods).toHaveLength(3);
+    expect(indices(uniao).indexOf('IPCA')).toBe(3);
+    expect(indices(estado).indexOf('IPCA')).toBe(2);
+    expect(uniao.description).not.toContain('Tema 1.484');
+  });
+
+  it('o critério anterior à expedição é o escolhido', () => {
+    const opts = { devedor: 'ESTADO_MUNICIPIO' as const, expedicao: '2025-11-20' };
+    // Expedição depois do dia 15: novembro ainda segue o critério anterior
+    expect(indices(buildFazendaRegime({ ...opts, criterioPrevio: 'LEGISLACAO' }))).toEqual([
+      'SELIC', 'SELIC', 'IPCA_E', 'IPCA_E', 'IPCA_E', 'IPCA_E', 'IPCA',
+    ]);
+    const extensao = buildFazendaRegime({ ...opts, criterioPrevio: 'EC136' });
+    expect(extensao.periods[2].label).toContain('pendente');
+    expect(indices(extensao)).toEqual(['SELIC', 'SELIC', 'IPCA', 'IPCA', 'IPCA', 'IPCA', 'IPCA']);
+  });
+
+  it('as faixas são contínuas e nenhum modelo pronto aplica a EC 136 sem perguntar', () => {
+    for (const devedor of ['UNIAO', 'ESTADO_MUNICIPIO'] as const)
+      for (const expedicao of ['', '2020-01-10', '2025-08-20', '2025-09-01', '2026-02-10'])
+        for (const criterioPrevio of ['SELIC', 'LEGISLACAO', 'EC136'] as const) {
+          const { periods } = buildFazendaRegime({ devedor, expedicao, criterioPrevio });
+          expect(periods[periods.length - 1].endDate).toBe('');
+          for (let i = 1; i < periods.length; i++) {
+            const seguinte = new Date(`${periods[i - 1].endDate}T12:00:00Z`);
+            seguinte.setUTCDate(seguinte.getUTCDate() + 1);
+            expect(periods[i].startDate).toBe(seguinte.toISOString().slice(0, 10));
+          }
+        }
+    expect(PRESET_REGIMES.some((r) => r.periods.some((p) => p.capBySelic))).toBe(false);
   });
 });
 
