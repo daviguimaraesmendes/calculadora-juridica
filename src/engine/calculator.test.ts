@@ -306,7 +306,7 @@ describe('Fazenda Pública: EC 136/2025 só após a expedição', () => {
   });
 
   it('com expedição, a EC 136 começa no mês dela', () => {
-    const r = buildFazendaRegime({ devedor: 'UNIAO', expedicao: '2025-11-03', criterioPrevio: 'SELIC' });
+    const r = buildFazendaRegime({ devedor: 'UNIAO', expedicao: '2025-11-03', criterioPrevio: 'SELIC', requisitorio: 'RPV' });
     expect(indices(r)).toEqual(['SELIC', 'SELIC', 'SELIC', 'SELIC', 'SELIC', 'IPCA', 'IPCA']);
     // Provimento CNJ 207/2025, art. 2º: IPCA sobre principal e juros somados; 2% a.a. só sobre o principal
     const ipca = 1.002 ** 2;
@@ -368,27 +368,28 @@ describe('prazo constitucional do precatório (CF, art. 100, § 5º)', () => {
   const run = (r: UpdateRegime, de: string, ate: string) =>
     calculateSingleAmount(1000, de, ate, de, r, makeCalcContext(longDb, []));
 
-  it('a data-limite segue a norma vigente em cada ano', () => {
+  it('vai da expedição ao fim do exercício seguinte à data-limite vigente em cada ano', () => {
     expect(prazoConstitucional('2020-07-01')).toEqual({ inicio: '2020-07-01', fim: '2021-12-31' });
-    expect(prazoConstitucional('2021-07-02')).toEqual({ inicio: '2022-04-02', fim: '2023-12-31' });
+    expect(prazoConstitucional('2021-07-02')).toEqual({ inicio: '2021-07-02', fim: '2023-12-31' });
     expect(prazoConstitucional('2025-04-02')).toEqual({ inicio: '2025-04-02', fim: '2026-12-31' });
-    expect(prazoConstitucional('2025-04-03')).toEqual({ inicio: '2026-02-01', fim: '2027-12-31' });
-    expect(prazoConstitucional('2026-02-02')).toEqual({ inicio: '2027-02-01', fim: '2028-12-31' });
+    expect(prazoConstitucional('2025-04-03')).toEqual({ inicio: '2025-04-03', fim: '2027-12-31' });
+    expect(prazoConstitucional('2026-02-02')).toEqual({ inicio: '2026-02-02', fim: '2028-12-31' });
   });
 
-  it('IPCA + 2% até a data-limite, só IPCA no prazo e juros de novo depois dele', () => {
+  it('só IPCA da expedição ao fim do prazo; IPCA + 2% depois dele', () => {
     const r = buildFazendaRegime({ devedor: 'ESTADO_MUNICIPIO', expedicao: '2025-11-03', criterioPrevio: 'SELIC' });
     const c = run(r, '2025-11-03', '2028-03-05');
     const com = c.months.filter((m) => m.interestRate > 0).map((m) => m.month);
-    expect(com).toEqual(['2025-11', '2025-12', '2026-01', '2028-01', '2028-02']);
+    expect(com).toEqual(['2028-01', '2028-02']);
     expect(c.months).toHaveLength(28);
-    expect(c.subtotal).toBeCloseTo(1000 * 1.003 ** 28 * (1 + (5 * 2) / 12 / 100), 6);
+    expect(c.subtotal).toBeCloseTo(1000 * 1.003 ** 28 * (1 + (2 * 2) / 12 / 100), 6);
   });
 
   it('antes do marco, o prazo segue o IPCA-E, sem SELIC (Tema 1.335)', () => {
     const r = buildFazendaRegime({ devedor: 'UNIAO', expedicao: '2024-03-10', criterioPrevio: 'SELIC' });
     const idx = new Map(run(r, '2024-01-01', '2026-03-05').months.map((m) => [m.month, `${m.correctionIndex}/${m.interestType}`]));
-    expect(idx.get('2024-03')).toBe('SELIC/SELIC');
+    expect(idx.get('2024-02')).toBe('SELIC/SELIC');
+    expect(idx.get('2024-03')).toBe('IPCA_E/NONE');
     expect(idx.get('2024-04')).toBe('IPCA_E/NONE');
     expect(idx.get('2025-08')).toBe('IPCA_E/NONE');
     expect(idx.get('2025-09')).toBe('IPCA/NONE');
@@ -428,7 +429,8 @@ describe('base da SELIC quando o teto se aplica', () => {
     for (const devedor of ['UNIAO', 'ESTADO_MUNICIPIO'] as const) {
       const { periods } = buildFazendaRegime({ devedor, expedicao: '2025-11-03', criterioPrevio: 'SELIC' });
       const comTeto = periods.filter((p) => p.capBySelic);
-      expect(comTeto).toHaveLength(2);
+      expect(comTeto).toHaveLength(1);
+      expect(comTeto[0].startDate).toBe('2028-01-01');
       expect(comTeto.every((p) => p.capSelicBase === 'CONSOLIDATED')).toBe(true);
     }
   });

@@ -201,13 +201,13 @@ function dataLimite(ano: number): string {
 }
 
 /**
- * Prazo constitucional de pagamento (CF, art. 100, § 5º): da data-limite em que o precatório entra no
- * orçamento até 31 de dezembro do ano seguinte. A expedição faz as vezes da apresentação ao tribunal.
+ * Prazo constitucional de pagamento (CF, art. 100, § 5º): da expedição até 31 de dezembro do ano seguinte
+ * à data-limite em que o precatório entra no orçamento.
  */
 export function prazoConstitucional(expedicao: string): { inicio: string; fim: string } {
   let ano = Number(expedicao.slice(0, 4));
   if (expedicao > dataLimite(ano)) ano += 1;
-  return { inicio: dataLimite(ano), fim: `${ano + 1}-12-31` };
+  return { inicio: expedicao, fim: `${ano + 1}-12-31` };
 }
 
 function dayAfter(date: string): string {
@@ -333,7 +333,7 @@ export function buildFazendaRegime({
     periods.push(
       period({
         id: 'p4',
-        label: 'EC nº 136/2025, após a expedição (IPCA + 2% a.a., teto SELIC)',
+        label: `EC nº 136/2025, após ${prazo && prazo.fim >= inicioEc136 ? 'o prazo constitucional' : 'a expedição'} (IPCA + 2% a.a., teto SELIC)`,
         startDate: inicioEc136,
         ...ec136,
       })
@@ -358,14 +358,16 @@ export function buildFazendaRegime({
       `De ${formatDate(marco)} até ${fimPrevio ? formatDate(fimPrevio) : 'a expedição do requisitório'}: ${previoTexto}, critério adotado na pendência do Tema 1.484 do STF.`
     );
   }
-  if (inicioEc136) {
-    partes.push(
-      `Desde ${formatDate(inicioEc136)}${expedidoAntesDoMarco ? '' : ' (expedição)'}: IPCA + juros simples de 2% a.a., limitados à SELIC do mesmo intervalo (${fundamento}). Quando o teto se aplica, a SELIC incide sobre o principal e os juros anteriores (Res. CJF 983/2026, art. 7º).`
-    );
-  }
   if (prazo) {
     partes.push(
-      `De ${formatDate(prazo.inicio)} a ${formatDate(prazo.fim)}, prazo constitucional de pagamento do precatório: só correção monetária, sem juros (art. 100, § 5º, da CF; Temas 1.037 e 1.335 do STF).`
+      `De ${formatDate(prazo.inicio)} (expedição) a ${formatDate(prazo.fim)}, prazo constitucional de pagamento do precatório: só correção monetária, sem juros (art. 100, § 5º, da CF; Temas 1.037 e 1.335 do STF).`
+    );
+  }
+  if (inicioEc136) {
+    const vencido = !!prazo && prazo.fim >= inicioEc136;
+    const desde = vencido ? dayAfter(prazo.fim) : inicioEc136;
+    partes.push(
+      `Desde ${formatDate(desde)}${vencido ? ' (prazo vencido sem pagamento)' : expedidoAntesDoMarco ? '' : ' (expedição)'}: IPCA + juros simples de 2% a.a., limitados à SELIC do mesmo intervalo (${fundamento}). Quando o teto se aplica, a SELIC incide sobre o principal e os juros anteriores (Res. CJF 983/2026, art. 7º).`
     );
   }
 

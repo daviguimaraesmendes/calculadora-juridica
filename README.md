@@ -38,13 +38,13 @@ A emenda rege a atualização do requisitório, da expedição do precatório ou
 | De 09/12/2021 até o marco da EC 136 | SELIC englobada sobre o valor consolidado |
 | Do marco até a expedição | Em aberto no STF (Tema 1.484). O usuário escolhe: SELIC mantida, IPCA-E + poupança ou IPCA + 2% a.a. por extensão |
 | Da expedição em diante, nunca antes do marco | IPCA + juros simples de 2% a.a., com teto pela SELIC do mesmo intervalo |
-| No prazo do art. 100, § 5º, da Constituição (só precatório) | Só correção, sem juros nem SELIC: IPCA-E até o marco (Tema 1.335 do STF), IPCA depois dele |
+| Da expedição ao fim do prazo do art. 100, § 5º, da Constituição (só precatório; prevalece sobre as linhas acima) | Só correção, sem juros nem SELIC: IPCA-E até o marco (Tema 1.335 do STF), IPCA depois dele |
 
 O preenchimento com IA usa o mesmo modelo: quando o devedor é ente público, a IA extrai o devedor, o tipo de requisitório e a data de expedição, e a tela de revisão mostra os mesmos campos do painel para conferência antes de aplicar. Se a IA sugerir um regime cível para devedor público, a calculadora troca pelo da Fazenda Pública e avisa; se não identificar o devedor, pede a escolha. A multa do art. 523 vem desmarcada (art. 534, § 2º, do CPC).
 
 O marco é setembro de 2025 para a União (EC nº 113/2021, art. 3º, na nova redação; Provimento CNJ nº 207/2025, art. 2º) e 1º/08/2025 para estados, Distrito Federal e municípios (ADCT, art. 97, §§ 16 e 16-A). A opção "Limitar à SELIC do período" pode ser marcada em qualquer faixa de regime personalizado.
 
-**Prazo constitucional.** Vai da data-limite em que o precatório entra no orçamento até 31 de dezembro do ano seguinte: 1º de julho até 2021, 2 de abril de 2022 a 2025 (EC nº 114/2021) e 1º de fevereiro desde 2026 (EC nº 136/2025). A data de expedição informada faz as vezes da apresentação ao tribunal. Entre a expedição e a data-limite, seguem os juros da faixa. Vencido o prazo sem pagamento, os juros voltam a correr, sem retroagir (Tema 1.037 do STF). A RPV não tem esse prazo.
+**Prazo constitucional.** Começa na expedição e vai até 31 de dezembro do ano seguinte à data-limite em que o precatório entra no orçamento: 1º de julho até 2021, 2 de abril de 2022 a 2025 (EC nº 114/2021) e 1º de fevereiro desde 2026 (EC nº 136/2025). Exemplo: expedido em 03/11/2025, fica sem juros até 31/12/2027. Vencido o prazo sem pagamento, os juros voltam a correr, sem retroagir (Tema 1.037 do STF). A RPV não tem esse prazo.
 
 **Base do teto.** Quando a SELIC substitui IPCA + 2% a.a., ela incide sobre o valor consolidado: o principal corrigido e os juros anteriores, sem a SELIC já vencida (Resolução CJF nº 983/2026, art. 7º). O modelo aplica essa regra a todos os entes. O Provimento CNJ nº 207/2025 fala em SELIC só sobre o principal; quem precisar desse critério pode trocá-lo na faixa do regime.
 
