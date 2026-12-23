@@ -22,6 +22,7 @@ import {
   cloneRegime,
   type FazendaCriterioPrevio,
   type FazendaDevedor,
+  type FazendaRequisitorio,
 } from './presets';
 import { formatDateBR } from '../utils/format';
 import { parseDateToken, parseMoney, parsePercent } from '../utils/parse';
@@ -180,6 +181,7 @@ export const AI_FAZENDA_ID = 'preset-fazenda';
 export const AI_PRESET_IDS = [...PRESET_REGIMES.map((p) => p.id), AI_FAZENDA_ID];
 
 export const AI_FAZENDA_DEVEDORES: FazendaDevedor[] = ['UNIAO', 'ESTADO_MUNICIPIO'];
+export const AI_FAZENDA_REQUISITORIOS: FazendaRequisitorio[] = ['PRECATORIO', 'RPV'];
 export const AI_FAZENDA_CRITERIOS: FazendaCriterioPrevio[] = ['SELIC', 'LEGISLACAO', 'EC136'];
 
 export interface AiSource {
@@ -243,6 +245,7 @@ export interface AiFazenda extends AiSource {
   /** Expedição do precatório ou da RPV (YYYY-MM-DD); vazia se ainda não expedido */
   expedicao: string;
   criterioPrevio: FazendaCriterioPrevio;
+  requisitorio: FazendaRequisitorio;
 }
 
 export interface AiExtraction {
@@ -311,7 +314,7 @@ const RESPONSE_TEMPLATE = `{
   "honorarios": [
     { "descricao": "...", "modo": "PERCENTAGE | FIXED", "valor": 10, "base": "CONDENACAO_TOTAL | CONDENACAO_LIQUIDA | CONDENACAO_MAIS_CUSTAS | CONDENACAO_MAIS_MULTAS | APENAS_PRINCIPAL_CORRIGIDO | VALOR_CAUSA", "pagina": 25, "trecho": "..." }
   ],
-  "fazendaPublica": { "aplicavel": false, "natureza": "REMUNERATORIA | INDENIZATORIA", "alimentar": false, "devedor": "UNIAO | ESTADO_MUNICIPIO | null", "dataExpedicao": "AAAA-MM-DD ou null", "criterioPrevio": "SELIC | LEGISLACAO | EC136 | null", "pagina": null, "trecho": null },
+  "fazendaPublica": { "aplicavel": false, "natureza": "REMUNERATORIA | INDENIZATORIA", "alimentar": false, "devedor": "UNIAO | ESTADO_MUNICIPIO | null", "dataExpedicao": "AAAA-MM-DD ou null", "requisitorio": "PRECATORIO | RPV | null", "criterioPrevio": "SELIC | LEGISLACAO | EC136 | null", "pagina": null, "trecho": null },
   "alertas": ["dúvidas, divergências ou dados não encontrados"]
 }`;
 
@@ -348,6 +351,7 @@ REGRAS
 12. fazendaPublica: "aplicavel": true se o DEVEDOR for ente público (União, Estado, Distrito Federal, Município, autarquia ou fundação pública). Bancos públicos e demais empresas estatais, em regra, não são. Nesse caso, informe também:
    - "devedor": UNIAO para a União e suas autarquias e fundações (INSS, universidades federais etc.); ESTADO_MUNICIPIO para Estados, Distrito Federal, Municípios e as entidades deles;
    - "dataExpedicao": a data em que o precatório ou a RPV foi efetivamente expedido (a do ofício requisitório). A decisão que homologa os cálculos ou manda expedir não serve. null se não houver requisitório expedido no documento;
+   - "requisitorio": PRECATORIO ou RPV (requisição de pequeno valor), conforme o requisitório expedido; null se não houver ou se o documento não disser;
    - "criterioPrevio": só se a decisão fixar o critério entre a EC 136/2025 e a expedição: SELIC (SELIC mantida), LEGISLACAO (IPCA-E + poupança) ou EC136 (IPCA + 2% a.a.). Senão, null.
 13. Responda APENAS com o JSON, sem texto antes ou depois e sem blocos de código.
 
@@ -449,6 +453,7 @@ export function geminiResponseSchema(): Record<string, unknown> {
           alimentar: { type: 'BOOLEAN' },
           devedor: { type: 'STRING', nullable: true, enum: AI_FAZENDA_DEVEDORES },
           dataExpedicao: str,
+          requisitorio: { type: 'STRING', nullable: true, enum: AI_FAZENDA_REQUISITORIOS },
           criterioPrevio: { type: 'STRING', nullable: true, enum: AI_FAZENDA_CRITERIOS },
           ...source,
         },
@@ -547,6 +552,7 @@ export function emptyFazenda(): AiFazenda {
     devedor: null,
     expedicao: '',
     criterioPrevio: 'SELIC',
+    requisitorio: 'PRECATORIO',
     pagina: null,
     trecho: null,
   };
@@ -560,7 +566,12 @@ export function resolveRegime(ex: AiExtraction): UpdateRegime | null {
   }
   const f = ex.fazendaPublica;
   if (!f?.devedor) return null;
-  return buildFazendaRegime({ devedor: f.devedor, expedicao: f.expedicao, criterioPrevio: f.criterioPrevio });
+  return buildFazendaRegime({
+    devedor: f.devedor,
+    expedicao: f.expedicao,
+    criterioPrevio: f.criterioPrevio,
+    requisitorio: f.requisitorio,
+  });
 }
 
 /** Presets do Código Civil (Lei 14.905/2024), que não regem dívida da Fazenda Pública. */
@@ -680,8 +691,12 @@ export function parseAiResponse(text: string): { data: AiExtraction; warnings: s
       devedor: asEnum(f.devedor, AI_FAZENDA_DEVEDORES),
       expedicao: asDate(f.dataExpedicao) ?? '',
       criterioPrevio: asEnum(f.criterioPrevio, AI_FAZENDA_CRITERIOS) ?? 'SELIC',
+      requisitorio: asEnum(f.requisitorio, AI_FAZENDA_REQUISITORIOS) ?? 'PRECATORIO',
       ...asSource(f),
     };
+    if (fazendaPublica.expedicao && !asEnum(f.requisitorio, AI_FAZENDA_REQUISITORIOS)) {
+      warnings.push('A IA não disse se o requisitório é precatório ou RPV: foi tratado como precatório, que tem prazo de pagamento sem juros. Confira.');
+    }
     if (asText(f.dataExpedicao) && !fazendaPublica.expedicao) {
       warnings.push(`Expedição do precatório ou RPV: data ilegível ("${String(f.dataExpedicao).slice(0, 30)}").`);
     }

@@ -272,6 +272,8 @@ function normalizePeriod(p: Partial<RegimePeriod>, idx: number): RegimePeriod {
     selicAccumulation: p.selicAccumulation === 'COMPOUND' ? 'COMPOUND' : 'SIMPLE',
     selicBase: p.selicBase === 'CONSOLIDATED' ? 'CONSOLIDATED' : 'PRINCIPAL',
     capBySelic: p.capBySelic === true,
+    // Sem valor padrão: um cálculo salvo sem este campo deve reabrir com o mesmo resultado
+    ...(p.capSelicBase === 'PRINCIPAL' || p.capSelicBase === 'CONSOLIDATED' ? { capSelicBase: p.capSelicBase } : {}),
     preInterestCorrection: p.preInterestCorrection ?? '',
   };
 }

@@ -58,11 +58,16 @@ export function splitName(split: FeeSplit, opts: ExportOptions): string {
   return opts.showParties && split.partyName ? split.partyName : SPLIT_ROLE_LABELS[split.role] || 'Parte';
 }
 
-const CAP_NOTE = ' – limitado à SELIC do período (se a soma de correção e juros a superar, aplica-se a SELIC)';
+const CAP_BASE_NOTE = { PRINCIPAL: ' só sobre o principal', CONSOLIDATED: ' sobre o principal e os juros anteriores' };
+
+function capNote(p: RegimePeriod): string {
+  const base = p.capSelicBase ? CAP_BASE_NOTE[p.capSelicBase] : '';
+  return ` – limitado à SELIC do período (se a soma de correção e juros a superar, aplica-se a SELIC${base})`;
+}
 
 export function describeCorrection(p: RegimePeriod, ctx: SeriesContext): string {
   const capped = p.capBySelic && p.correctionIndex !== 'SELIC' && p.interestType !== 'SELIC';
-  return describeCorrectionBase(p, ctx) + (capped ? CAP_NOTE : '');
+  return describeCorrectionBase(p, ctx) + (capped ? capNote(p) : '');
 }
 
 function describeCorrectionBase(p: RegimePeriod, ctx: SeriesContext): string {

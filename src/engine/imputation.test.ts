@@ -66,6 +66,7 @@ const compound: UpdateRegime = {
 const REGIMES: UpdateRegime[] = [
   ...PRESET_REGIMES,
   buildFazendaRegime({ devedor: 'ESTADO_MUNICIPIO', expedicao: '', criterioPrevio: 'SELIC' }),
+  buildFazendaRegime({ devedor: 'UNIAO', expedicao: '2020-03-10', criterioPrevio: 'SELIC' }),
   consolidated,
   compound,
 ];

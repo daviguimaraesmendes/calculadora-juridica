@@ -95,6 +95,12 @@ export interface RegimePeriod {
    * a SELIC acumulada no mesmo intervalo, aplica-se a SELIC (soma simples) em seu lugar.
    */
   capBySelic?: boolean;
+  /**
+   * Base da SELIC quando o teto se aplica: só o principal corrigido (Provimento CNJ 207/2025) ou o
+   * principal somado aos juros anteriores, sem a SELIC já vencida (Resolução CJF 983/2026, art. 7º).
+   * Ausente nos cálculos salvos antes desta opção, que mantêm a base da faixa anterior.
+   */
+  capSelicBase?: 'PRINCIPAL' | 'CONSOLIDATED';
 }
 
 export interface UpdateRegime {

@@ -481,8 +481,25 @@ const PeriodEditor: React.FC<{
         )}
         {!isSelic && (
           <label className="checkbox-row" title="Compara, no intervalo da faixa, correção + juros acumulados com a SELIC acumulada; se superarem, aplica-se a SELIC (EC 136/2025).">
-            <input type="checkbox" checked={!!period.capBySelic} onChange={(e) => onPatch({ capBySelic: e.target.checked })} />
+            <input type="checkbox" checked={!!period.capBySelic} onChange={(e) => onPatch({ capBySelic: e.target.checked, capSelicBase: e.target.checked ? 'CONSOLIDATED' : undefined })} />
             <span>Limitar à SELIC do período (o que for menor – EC 136/2025)</span>
+          </label>
+        )}
+        {!isSelic && period.capBySelic && (
+          <label className="checkbox-row">
+            <span>SELIC do teto sobre</span>
+            <select
+              value={period.capSelicBase ?? ''}
+              onChange={(e) => onPatch({ capSelicBase: e.target.value as RegimePeriod['capSelicBase'] })}
+            >
+              {!period.capSelicBase && (
+                <option value="" disabled>
+                  A base da faixa anterior (cálculo antigo)
+                </option>
+              )}
+              <option value="CONSOLIDATED">Principal e juros anteriores (Res. CJF 983/2026)</option>
+              <option value="PRINCIPAL">Só o principal (Prov. CNJ 207/2025)</option>
+            </select>
           </label>
         )}
         {!isSelic && period.capBySelic && (

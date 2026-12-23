@@ -188,13 +188,23 @@ describe('preenchimento com IA – Fazenda Pública', () => {
   it('devedor público sem regime sugerido: monta o regime e o liga às parcelas', () => {
     const { data } = read({ ...estado, dataExpedicao: '10/11/2025' });
     const { next, regime } = apply(data);
-    expect(regime.name).toBe('Fazenda Pública – Estado, DF ou Município (requisitório expedido em 10/11/2025)');
+    expect(regime.name).toBe('Fazenda Pública – Estado, DF ou Município (precatório expedido em 10/11/2025)');
+    expect(regime.periods.some((p) => p.label.startsWith('Prazo constitucional'))).toBe(true);
     expect(regime.periods.find((p) => p.capBySelic)?.startDate).toBe('2025-11-10');
     expect(regime.periods[1].endDate).toBe('2025-07-31');
     expect(next.parcels[0].regimeId).toBe(regime.id);
     expect(next.regimes.some((r) => /^Cível/.test(r.name))).toBe(false);
     expect(next.fazendaPublica).toMatchObject({ enabled: true, alimentar: true });
     expect(runCalculation(next, null).parcelResults).toHaveLength(4);
+  });
+
+  it('distingue RPV de precatório e avisa quando a IA não informa', () => {
+    const rpv = read({ ...estado, dataExpedicao: '2025-11-10', requisitorio: 'RPV' });
+    expect(apply(rpv.data).regime.name).toContain('RPV expedida em 10/11/2025');
+    expect(rpv.warnings.some((w) => /precatório ou RPV/.test(w))).toBe(false);
+    const semTipo = read({ ...estado, dataExpedicao: '2025-11-10' });
+    expect(semTipo.data.fazendaPublica?.requisitorio).toBe('PRECATORIO');
+    expect(semTipo.warnings.some((w) => /precatório ou RPV/.test(w))).toBe(true);
   });
 
   it('sem expedição, a EC 136 não entra e a revisão avisa', () => {

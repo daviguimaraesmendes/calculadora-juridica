@@ -30,7 +30,7 @@ Aplicação web estática hospedada no GitHub Pages para atualização monetári
 
 ## EC nº 136/2025
 
-A emenda rege a atualização do requisitório, da expedição do precatório ou da RPV até o pagamento. O painel "Condenação contra a Fazenda Pública", na aba de regimes, pede o devedor e a data de expedição e monta as faixas (`buildFazendaRegime`, em `src/engine/presets.ts`):
+A emenda rege a atualização do requisitório, da expedição do precatório ou da RPV até o pagamento. O painel "Condenação contra a Fazenda Pública", na aba de regimes, pede o devedor, o tipo de requisitório e a data de expedição e monta as faixas (`buildFazendaRegime`, em `src/engine/presets.ts`):
 
 | Período | Critério |
 |---|---|
@@ -38,14 +38,19 @@ A emenda rege a atualização do requisitório, da expedição do precatório ou
 | De 09/12/2021 até o marco da EC 136 | SELIC englobada sobre o valor consolidado |
 | Do marco até a expedição | Em aberto no STF (Tema 1.484). O usuário escolhe: SELIC mantida, IPCA-E + poupança ou IPCA + 2% a.a. por extensão |
 | Da expedição em diante, nunca antes do marco | IPCA + juros simples de 2% a.a., com teto pela SELIC do mesmo intervalo |
+| No prazo do art. 100, § 5º, da Constituição (só precatório) | Só correção, sem juros nem SELIC: IPCA-E até o marco (Tema 1.335 do STF), IPCA depois dele |
 
-O preenchimento com IA usa o mesmo modelo: quando o devedor é ente público, a IA extrai o devedor e a data de expedição, e a tela de revisão mostra os mesmos campos do painel para conferência antes de aplicar. Se a IA sugerir um regime cível para devedor público, a calculadora troca pelo da Fazenda Pública e avisa; se não identificar o devedor, pede a escolha. A multa do art. 523 vem desmarcada (art. 534, § 2º, do CPC).
+O preenchimento com IA usa o mesmo modelo: quando o devedor é ente público, a IA extrai o devedor, o tipo de requisitório e a data de expedição, e a tela de revisão mostra os mesmos campos do painel para conferência antes de aplicar. Se a IA sugerir um regime cível para devedor público, a calculadora troca pelo da Fazenda Pública e avisa; se não identificar o devedor, pede a escolha. A multa do art. 523 vem desmarcada (art. 534, § 2º, do CPC).
 
 O marco é setembro de 2025 para a União (EC nº 113/2021, art. 3º, na nova redação; Provimento CNJ nº 207/2025, art. 2º) e 1º/08/2025 para estados, Distrito Federal e municípios (ADCT, art. 97, §§ 16 e 16-A). A opção "Limitar à SELIC do período" pode ser marcada em qualquer faixa de regime personalizado.
 
-Pontos que o modelo não automatiza: (i) o prazo do art. 100, § 5º, da Constituição, em que incide só a correção; (ii) o crédito tributário, que segue apenas a SELIC; (iii) quando o teto se aplica, a SELIC incide sobre a base da faixa anterior, enquanto o Provimento CNJ nº 207/2025 a restringe ao principal.
+**Prazo constitucional.** Vai da data-limite em que o precatório entra no orçamento até 31 de dezembro do ano seguinte: 1º de julho até 2021, 2 de abril de 2022 a 2025 (EC nº 114/2021) e 1º de fevereiro desde 2026 (EC nº 136/2025). A data de expedição informada faz as vezes da apresentação ao tribunal. Entre a expedição e a data-limite, seguem os juros da faixa. Vencido o prazo sem pagamento, os juros voltam a correr, sem retroagir (Tema 1.037 do STF). A RPV não tem esse prazo.
 
-Cálculos salvos com o modelo antigo não são alterados: neles, IPCA + 2% a.a. corre desde 10/09/2025 mesmo sem requisitório expedido, e convém refazer o regime.
+**Base do teto.** Quando a SELIC substitui IPCA + 2% a.a., ela incide sobre o valor consolidado: o principal corrigido e os juros anteriores, sem a SELIC já vencida (Resolução CJF nº 983/2026, art. 7º). O modelo aplica essa regra a todos os entes. O Provimento CNJ nº 207/2025 fala em SELIC só sobre o principal; quem precisar desse critério pode trocá-lo na faixa do regime.
+
+Pontos que o modelo não automatiza: (i) o crédito tributário, que segue apenas a SELIC; (ii) a comparação com a SELIC é feita pelo acumulado da faixa, enquanto o Provimento CNJ nº 207/2025 fala na SELIC "no mês da atualização".
+
+Cálculos salvos com o modelo antigo não são alterados: neles, IPCA + 2% a.a. corre desde 10/09/2025 mesmo sem requisitório expedido, e convém refazer o regime. O mesmo vale para os regimes montados antes da separação do prazo constitucional: reabrem com o resultado original.
 
 ## Índices oficiais (série histórica integral)
 

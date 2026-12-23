@@ -79,6 +79,11 @@ function advance(d: DebtState, at: string, includeEnd: boolean, ctx: CalcContext
   const consolidated = p.selicConsolidated ? d.interestPre + d.interestCompound * p.compoundAtSelicStart : 0;
   const selicBase = d.capital * p.selicBase + consolidated;
   const before = d.capital * p.simpleBeforeSelic;
+  // SELIC como teto: vence como SELIC simples e, na base consolidada, alcança os juros já vencidos
+  const capSelic =
+    d.capital * p.capSelic +
+    (d.interestPre + d.interestPost) * p.capSelicOnInterest +
+    d.interestCompound * p.capSelicOnCompound;
   return {
     ...d,
     ref: at,
@@ -87,7 +92,7 @@ function advance(d: DebtState, at: string, includeEnd: boolean, ctx: CalcContext
     interestPost:
       c * (d.interestPost + d.capital * (p.simpleAfterSelic + p.compensatory) + (d.selicStarted ? before : 0)),
     interestCompound: c * (d.interestCompound * p.compoundFactor + d.capital * (p.compoundFactor - 1)),
-    selicSimple: c * (d.selicSimple + selicBase * p.selicSimple),
+    selicSimple: c * (d.selicSimple + selicBase * p.selicSimple + capSelic),
     selicCompound: c * (d.selicCompound * p.selicCompoundFactor + selicBase * selicC),
     selicStarted: d.selicStarted || p.selicStarted,
   };
