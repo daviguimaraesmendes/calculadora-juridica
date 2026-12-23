@@ -9,7 +9,10 @@ import {
   defaultSelection,
   extractJsonObject,
   maskPersonalData,
+  geminiResponseSchema,
+  inferDevedor,
   parseAiResponse,
+  resolveRegime,
   reviewWarnings,
 } from './aiExtraction';
 import { createInitialState } from './state';
@@ -170,6 +173,109 @@ describe('preenchimento com IA – aplicação ao cálculo', () => {
     expect(w.some((x) => /citação informada é anterior/.test(x))).toBe(true);
     expect(w.some((x) => /posterior à data-base/.test(x))).toBe(true);
     expect(w.some((x) => /trânsito em julgado, mas a data/.test(x))).toBe(true);
+  });
+});
+
+describe('preenchimento com IA – Fazenda Pública', () => {
+  const read = (fazendaPublica: object | null, extra: object = {}) =>
+    parseAiResponse(JSON.stringify({ ...SAMPLE_RESPONSE, regime: null, fazendaPublica, ...extra }));
+  const apply = (ex: ReturnType<typeof read>['data'], mode: 'NEW' | 'MERGE' = 'NEW', base = createInitialState()) => {
+    const next = applyExtraction(base, ex, defaultSelection(ex), mode);
+    return { next, regime: next.regimes.find((r) => r.id === next.defaultRegimeId)! };
+  };
+  const estado = { aplicavel: true, natureza: 'REMUNERATORIA', alimentar: true, devedor: 'ESTADO_MUNICIPIO' };
+
+  it('devedor público sem regime sugerido: monta o regime e o liga às parcelas', () => {
+    const { data } = read({ ...estado, dataExpedicao: '10/11/2025' });
+    const { next, regime } = apply(data);
+    expect(regime.name).toBe('Fazenda Pública – Estado, DF ou Município (requisitório expedido em 10/11/2025)');
+    expect(regime.periods.find((p) => p.capBySelic)?.startDate).toBe('2025-11-10');
+    expect(regime.periods[1].endDate).toBe('2025-07-31');
+    expect(next.parcels[0].regimeId).toBe(regime.id);
+    expect(next.regimes.some((r) => /^Cível/.test(r.name))).toBe(false);
+    expect(next.fazendaPublica).toMatchObject({ enabled: true, alimentar: true });
+    expect(runCalculation(next, null).parcelResults).toHaveLength(4);
+  });
+
+  it('sem expedição, a EC 136 não entra e a revisão avisa', () => {
+    const { data } = read({ ...estado, devedor: 'UNIAO', dataExpedicao: null }, { regime: { presetId: 'preset-fazenda' } });
+    const { regime } = apply(data);
+    expect(regime.name).toContain('União (requisitório não expedido)');
+    expect(regime.periods.some((p) => p.capBySelic)).toBe(false);
+    expect(reviewWarnings(data, '2026-12-14').some((w) => /ainda não expedido/.test(w))).toBe(true);
+  });
+
+  it('troca o regime cível pelo da Fazenda e avisa; mantém a SELIC pura', () => {
+    const civil = read(estado, { regime: { presetId: 'preset-civel-tema1368' } });
+    expect(civil.data.regime?.presetId).toBe('preset-fazenda');
+    expect(civil.warnings.some((w) => /regime cível/.test(w))).toBe(true);
+    const selic = read(estado, { regime: { presetId: 'preset-selic-pura' } });
+    expect(selic.data.regime?.presetId).toBe('preset-selic-pura');
+    expect(reviewWarnings(selic.data, '2026-12-14').some((w) => /não é o da Fazenda/.test(w))).toBe(true);
+  });
+
+  it('devedor particular continua no regime cível', () => {
+    const { data } = read({ aplicavel: false }, { regime: { presetId: 'preset-civel-tema1368' } });
+    expect(apply(data).regime.name).toMatch(/^Cível/);
+  });
+
+  it('identifica o devedor pelas partes e não adivinha quando não dá', () => {
+    const de = (...nomes: string[]) =>
+      inferDevedor(nomes.map((nome) => ({ nome, documento: null, polo: 'EXECUTADO' as const, pagina: null, trecho: null })));
+    expect(de('INSS - Instituto Nacional do Seguro Social')).toBe('UNIAO');
+    expect(de('União Federal (Fazenda Nacional)')).toBe('UNIAO');
+    expect(de('UNIÃO')).toBe('UNIAO');
+    expect(de('Município de União dos Palmares')).toBe('ESTADO_MUNICIPIO');
+    expect(de('Distrito Federal')).toBe('ESTADO_MUNICIPIO');
+    expect(de('União', 'Estado do Ceará')).toBeNull();
+    expect(de('Autarquia X')).toBeNull();
+
+    const { data } = read({ aplicavel: true });
+    expect(data.fazendaPublica?.devedor).toBeNull();
+    expect(resolveRegime(data)).toBeNull();
+    expect(reviewWarnings(data, '2026-12-14').some((w) => /Devedor público não identificado/.test(w))).toBe(true);
+  });
+
+  it('aceita o id com a esfera do devedor e avisa sobre data ilegível', () => {
+    const { data, warnings } = read(
+      { ...estado, dataExpedicao: 'em breve' },
+      { regime: { presetId: 'preset-fazenda-estado-municipio' } }
+    );
+    expect(data.regime?.presetId).toBe('preset-fazenda');
+    expect(warnings.some((w) => /data ilegível/.test(w))).toBe(true);
+  });
+
+  it('a multa do art. 523 vem desmarcada', () => {
+    const { data } = read(estado);
+    expect(defaultSelection(data).multa523).toBe(false);
+    expect(apply(data).next.fines.find((f) => f.type === 'ART_523_CPC')?.enabled).toBe(false);
+    expect(reviewWarnings(data, '2026-12-14').some((w) => /art\. 534/.test(w))).toBe(true);
+  });
+
+  it('acrescentar com outro critério anterior à expedição não reaproveita o regime antigo', () => {
+    const first = apply(read(estado).data).next;
+    const { next, regime } = apply(read({ ...estado, criterioPrevio: 'LEGISLACAO' }).data, 'MERGE', first);
+    expect(regime.description).toContain('IPCA-E + juros da poupança, critério');
+    expect(next.regimes).toHaveLength(first.regimes.length + 1);
+    // Repetir o mesmo não duplica
+    expect(apply(read(estado).data, 'MERGE', first).next.regimes).toHaveLength(first.regimes.length);
+  });
+
+  it('o prompt e o esquema pedem devedor e expedição, e a página do requisitório é selecionada', () => {
+    expect(buildPrompt('x')).toContain('- preset-fazenda:');
+    expect(buildPrompt('x')).toContain('"dataExpedicao"');
+    const faz = (geminiResponseSchema() as any).properties.fazendaPublica.properties;
+    expect(faz.devedor.enum).toEqual(['UNIAO', 'ESTADO_MUNICIPIO']);
+    const many = analyzePages(
+      Array.from({ length: 60 }, (_, i) => ({
+        fileName: 'p.pdf',
+        page: i + 1,
+        text:
+          i === 40 ? 'Certifico que foi expedida a\nRPV nº 123' : i === 50 ? 'Expeça-se carta precatória para oitiva' : `Despacho de mero expediente ${i}`,
+      }))
+    );
+    expect(autoSelectPages(many).has(41)).toBe(true);
+    expect(autoSelectPages(many).has(51)).toBe(false);
   });
 });
 
