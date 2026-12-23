@@ -111,8 +111,8 @@ export const FazendaRegimePanel: React.FC<{ onAdd: (regime: UpdateRegime) => voi
       <FazendaRegimeFields value={options} onChange={setOptions} idPrefix="fazenda" />
       <p className="field-hint" style={{ margin: '10px 0 12px' }}>
         Crédito tributário segue só a SELIC. No prazo constitucional de pagamento do precatório (art. 100, §
-        5º, da CF) incide apenas a correção: a calculadora separa esse intervalo pela data de expedição. Se o
-        tribunal recebeu o precatório em outra data, ajuste as faixas depois de adicionar o regime.
+        5º, da CF) incide apenas a correção: a calculadora separa esse intervalo, que começa na
+        expedição. Vencido o prazo sem pagamento, os juros voltam a correr.
       </p>
       <button
         type="button"

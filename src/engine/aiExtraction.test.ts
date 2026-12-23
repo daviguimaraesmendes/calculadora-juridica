@@ -189,8 +189,8 @@ describe('preenchimento com IA – Fazenda Pública', () => {
     const { data } = read({ ...estado, dataExpedicao: '10/11/2025' });
     const { next, regime } = apply(data);
     expect(regime.name).toBe('Fazenda Pública – Estado, DF ou Município (precatório expedido em 10/11/2025)');
-    expect(regime.periods.some((p) => p.label.startsWith('Prazo constitucional'))).toBe(true);
-    expect(regime.periods.find((p) => p.capBySelic)?.startDate).toBe('2025-11-10');
+    expect(regime.periods.find((p) => p.label.startsWith('Prazo constitucional'))?.startDate).toBe('2025-11-10');
+    expect(regime.periods.find((p) => p.capBySelic)?.startDate).toBe('2028-01-01');
     expect(regime.periods[1].endDate).toBe('2025-07-31');
     expect(next.parcels[0].regimeId).toBe(regime.id);
     expect(next.regimes.some((r) => /^Cível/.test(r.name))).toBe(false);
