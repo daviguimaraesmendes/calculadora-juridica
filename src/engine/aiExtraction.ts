@@ -13,9 +13,17 @@ import type {
   Parcel,
   ParcelCategory,
   Party,
+  UpdateRegime,
 } from '../types/calculator';
 import type { PdfPageText } from './importers';
-import { PRESET_REGIMES, cloneRegime } from './presets';
+import {
+  PRESET_REGIMES,
+  buildFazendaRegime,
+  cloneRegime,
+  type FazendaCriterioPrevio,
+  type FazendaDevedor,
+} from './presets';
+import { formatDateBR } from '../utils/format';
 import { parseDateToken, parseMoney, parsePercent } from '../utils/parse';
 
 // ---------------------------------------------------------------------------
@@ -59,6 +67,12 @@ const PAGE_RULES: KeywordRule[] = [
   { re: /cumprimento de senten[çc]a|execu[çc][ãa]o de t[íi]tulo/i, weight: 2, label: 'execução' },
   { re: /valor da causa|d[áa]-se [àa] causa/i, weight: 2, label: 'valor da causa' },
   { re: /pagamento parcial|dep[óo]sito judicial|comprovante de pagamento/i, weight: 2, label: 'pagamento' },
+  { re: /\bprecat[óo]rios?\b|\brpv\b|requisi[çc][ãa]o de pequeno valor/i, weight: 1, label: 'precatório/RPV' },
+  {
+    re: /of[íi]cio\s+(precat[óo]rio|requisit[óo]rio)|(expedi|transmi|autua)[\s\S]{0,80}(\bprecat[óo]rio|\brpv\b|requisi[çc][ãa]o de (pequeno valor|pagamento)|requisit[óo]rio)/i,
+    weight: 4,
+    label: 'expedição',
+  },
 ];
 
 export interface PageInfo extends PdfPageText {
@@ -159,8 +173,14 @@ export const AI_FEE_BASES: FeeBase[] = [
   'VALOR_CAUSA',
 ];
 
-/** Regimes que a IA pode escolher (os presets já testados do motor). */
-export const AI_PRESET_IDS = PRESET_REGIMES.map((p) => p.id);
+/** Regime montado com o devedor e a data de expedição, como no painel da aba 2. */
+export const AI_FAZENDA_ID = 'preset-fazenda';
+
+/** Regimes que a IA pode escolher: os presets do motor e o da Fazenda Pública. */
+export const AI_PRESET_IDS = [...PRESET_REGIMES.map((p) => p.id), AI_FAZENDA_ID];
+
+export const AI_FAZENDA_DEVEDORES: FazendaDevedor[] = ['UNIAO', 'ESTADO_MUNICIPIO'];
+export const AI_FAZENDA_CRITERIOS: FazendaCriterioPrevio[] = ['SELIC', 'LEGISLACAO', 'EC136'];
 
 export interface AiSource {
   pagina: number | null;
@@ -218,6 +238,11 @@ export interface AiFazenda extends AiSource {
   aplicavel: boolean;
   natureza: 'REMUNERATORIA' | 'INDENIZATORIA';
   alimentar: boolean;
+  /** null: a IA não informou e as partes não permitem saber; o usuário escolhe na revisão */
+  devedor: FazendaDevedor | null;
+  /** Expedição do precatório ou da RPV (YYYY-MM-DD); vazia se ainda não expedido */
+  expedicao: string;
+  criterioPrevio: FazendaCriterioPrevio;
 }
 
 export interface AiExtraction {
@@ -286,7 +311,7 @@ const RESPONSE_TEMPLATE = `{
   "honorarios": [
     { "descricao": "...", "modo": "PERCENTAGE | FIXED", "valor": 10, "base": "CONDENACAO_TOTAL | CONDENACAO_LIQUIDA | CONDENACAO_MAIS_CUSTAS | CONDENACAO_MAIS_MULTAS | APENAS_PRINCIPAL_CORRIGIDO | VALOR_CAUSA", "pagina": 25, "trecho": "..." }
   ],
-  "fazendaPublica": { "aplicavel": false, "natureza": "REMUNERATORIA | INDENIZATORIA", "alimentar": false, "pagina": null, "trecho": null },
+  "fazendaPublica": { "aplicavel": false, "natureza": "REMUNERATORIA | INDENIZATORIA", "alimentar": false, "devedor": "UNIAO | ESTADO_MUNICIPIO | null", "dataExpedicao": "AAAA-MM-DD ou null", "criterioPrevio": "SELIC | LEGISLACAO | EC136 | null", "pagina": null, "trecho": null },
   "alertas": ["dúvidas, divergências ou dados não encontrados"]
 }`;
 
@@ -296,7 +321,10 @@ export interface PromptOptions {
 }
 
 export function buildPrompt(documentMarkdown: string, opts: PromptOptions = {}): string {
-  const presets = PRESET_REGIMES.map((p) => `- ${p.id}: ${p.name}. ${p.description}`).join('\n');
+  const presets = [
+    ...PRESET_REGIMES.map((p) => `- ${p.id}: ${p.name}. ${p.description}`),
+    `- ${AI_FAZENDA_ID}: Condenação contra a Fazenda Pública. IPCA-E + juros da poupança até 08/12/2021 (Tema 810 STF); SELIC da EC 113/2021 em diante; IPCA + 2% a.a. com teto pela SELIC (EC 136/2025) após a expedição do requisitório. A calculadora monta as faixas com "devedor" e "dataExpedicao" de "fazendaPublica".`,
+  ].join('\n');
   const source = opts.pdfAttached
     ? 'O documento é o PDF anexado a esta mensagem. Use como "pagina" o número da página do PDF.'
     : 'O documento está abaixo, entre as marcas <documento> e </documento>, dividido em "## Página N". Use esse N como "pagina".';
@@ -313,11 +341,14 @@ REGRAS
 5. Pagamentos parciais, depósitos e valores levantados: categoria ABATIMENTO, com o valor positivo.
 6. Custas e despesas a ressarcir: CUSTAS_RESSARCIMENTO.
 7. termoInicialJuros: o marco inicial dos juros fixado na decisão para aquela parcela (PARCEL_DATE = desde cada vencimento/evento; CITACAO; AJUIZAMENTO; TRANSITO; CUSTOM com dataInicialJuros). null se a decisão não disser.
-8. regime: escolha o presetId da lista abaixo que corresponda aos critérios de correção e juros da decisão (sentença/acórdão), ou null se nenhum corresponder; explique na justificativa e registre a divergência em "alertas".
+8. regime: escolha o presetId da lista abaixo que corresponda aos critérios de correção e juros da decisão (sentença/acórdão), ou null se nenhum corresponder; explique na justificativa e registre a divergência em "alertas". Se o devedor for ente público (regra 12), use preset-fazenda, salvo crédito tributário, como repetição de indébito (preset-selic-pura), ou critério diverso fixado expressamente na decisão.
 9. Prevalece o que foi decidido por último (acórdão sobre sentença; decisão de cumprimento sobre a inicial). Aponte divergências em "alertas".
 10. Para cada dado, informe "pagina" e um "trecho" literal curto (até 200 caracteres) que o comprove. Em "fontesProcesso", faça o mesmo para cada campo de "processo" preenchido.
-11. multa523: só "aplicar": true se houver intimação para pagamento sem pagamento voluntário no prazo, ou determinação expressa da multa.
-12. fazendaPublica: "aplicavel": true se o devedor for ente público (União, Estado, Município, autarquia, fundação pública).
+11. multa523: só "aplicar": true se houver intimação para pagamento sem pagamento voluntário no prazo, ou determinação expressa da multa. Não se aplica à Fazenda Pública (art. 534, § 2º, do CPC).
+12. fazendaPublica: "aplicavel": true se o DEVEDOR for ente público (União, Estado, Distrito Federal, Município, autarquia ou fundação pública). Bancos públicos e demais empresas estatais, em regra, não são. Nesse caso, informe também:
+   - "devedor": UNIAO para a União e suas autarquias e fundações (INSS, universidades federais etc.); ESTADO_MUNICIPIO para Estados, Distrito Federal, Municípios e as entidades deles;
+   - "dataExpedicao": a data em que o precatório ou a RPV foi efetivamente expedido (a do ofício requisitório). A decisão que homologa os cálculos ou manda expedir não serve. null se não houver requisitório expedido no documento;
+   - "criterioPrevio": só se a decisão fixar o critério entre a EC 136/2025 e a expedição: SELIC (SELIC mantida), LEGISLACAO (IPCA-E + poupança) ou EC136 (IPCA + 2% a.a.). Senão, null.
 13. Responda APENAS com o JSON, sem texto antes ou depois e sem blocos de código.
 
 REGIMES DISPONÍVEIS (presetId)
@@ -416,6 +447,9 @@ export function geminiResponseSchema(): Record<string, unknown> {
           aplicavel: { type: 'BOOLEAN' },
           natureza: { type: 'STRING', enum: ['REMUNERATORIA', 'INDENIZATORIA'] },
           alimentar: { type: 'BOOLEAN' },
+          devedor: { type: 'STRING', nullable: true, enum: AI_FAZENDA_DEVEDORES },
+          dataExpedicao: str,
+          criterioPrevio: { type: 'STRING', nullable: true, enum: AI_FAZENDA_CRITERIOS },
           ...source,
         },
         required: ['aplicavel'],
@@ -491,6 +525,48 @@ function asSource(o: any): AiSource {
 
 const arr = (v: unknown): any[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
 
+/** Esfera do ente público pelo nome dos executados; null se não der para saber ou houver mais de uma. */
+export function inferDevedor(partes: AiParty[]): FazendaDevedor | null {
+  const found = new Set<FazendaDevedor>();
+  for (const { nome, polo } of partes) {
+    if (polo !== 'EXECUTADO') continue;
+    if (/munic[íi]pio|municipal|prefeitura|\bestado d[eoa]\b|estadual|distrito federal|fazenda p[úu]blica d[eo] (estado|munic)/i.test(nome)) {
+      found.add('ESTADO_MUNICIPIO');
+    } else if (/uni[ãa]o federal|^\s*(a\s+)?uni[ãa]o\s*($|[(–,-])|fazenda nacional|\binss\b|instituto nacional|(universidade|instituto|funda[çc][ãa]o) federal/i.test(nome)) {
+      found.add('UNIAO');
+    }
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
+export function emptyFazenda(): AiFazenda {
+  return {
+    aplicavel: true,
+    natureza: 'REMUNERATORIA',
+    alimentar: false,
+    devedor: null,
+    expedicao: '',
+    criterioPrevio: 'SELIC',
+    pagina: null,
+    trecho: null,
+  };
+}
+
+/** Regime sugerido, pronto para o cálculo; null se não houver ou se faltar o devedor público. */
+export function resolveRegime(ex: AiExtraction): UpdateRegime | null {
+  if (!ex.regime) return null;
+  if (ex.regime.presetId !== AI_FAZENDA_ID) {
+    return PRESET_REGIMES.find((p) => p.id === ex.regime!.presetId) ?? null;
+  }
+  const f = ex.fazendaPublica;
+  if (!f?.devedor) return null;
+  return buildFazendaRegime({ devedor: f.devedor, expedicao: f.expedicao, criterioPrevio: f.criterioPrevio });
+}
+
+/** Presets do Código Civil (Lei 14.905/2024), que não regem dívida da Fazenda Pública. */
+const isCivilPreset = (id: string) =>
+  !!PRESET_REGIMES.find((p) => p.id === id)?.periods.some((x) => x.interestType === 'TAXA_LEGAL');
+
 /**
  * Converte a resposta da IA (texto) em dados tipados e validados. Itens sem o mínimo necessário
  * (parcela sem data ou valor, por exemplo) são descartados com aviso.
@@ -558,7 +634,9 @@ export function parseAiResponse(text: string): { data: AiExtraction; warnings: s
 
   let regime: AiRegime | null = null;
   if (raw.regime && typeof raw.regime === 'object') {
-    const id = asText(raw.regime.presetId, 80);
+    const rawId = asText(raw.regime.presetId, 80);
+    // "preset-fazenda-uniao" e variações também indicam o regime da Fazenda Pública
+    const id = rawId?.startsWith(AI_FAZENDA_ID) ? AI_FAZENDA_ID : rawId;
     if (id && AI_PRESET_IDS.includes(id)) {
       regime = { presetId: id, justificativa: asText(raw.regime.justificativa, 600), ...asSource(raw.regime) };
     } else if (id) {
@@ -599,8 +677,36 @@ export function parseAiResponse(text: string): { data: AiExtraction; warnings: s
       aplicavel: f.aplicavel === true || /^(true|sim)$/i.test(String(f.aplicavel)),
       natureza: asEnum(f.natureza, ['REMUNERATORIA', 'INDENIZATORIA'] as const) ?? 'REMUNERATORIA',
       alimentar: f.alimentar === true || /^(true|sim)$/i.test(String(f.alimentar)),
+      devedor: asEnum(f.devedor, AI_FAZENDA_DEVEDORES),
+      expedicao: asDate(f.dataExpedicao) ?? '',
+      criterioPrevio: asEnum(f.criterioPrevio, AI_FAZENDA_CRITERIOS) ?? 'SELIC',
       ...asSource(f),
     };
+    if (asText(f.dataExpedicao) && !fazendaPublica.expedicao) {
+      warnings.push(`Expedição do precatório ou RPV: data ilegível ("${String(f.dataExpedicao).slice(0, 30)}").`);
+    }
+  }
+
+  // O regime da Fazenda Pública e a indicação de devedor público andam juntos
+  if (regime?.presetId === AI_FAZENDA_ID) {
+    fazendaPublica = { ...(fazendaPublica ?? emptyFazenda()), aplicavel: true };
+  }
+  if (fazendaPublica?.aplicavel) {
+    fazendaPublica.devedor ??= inferDevedor(partes);
+    if (!regime || isCivilPreset(regime.presetId)) {
+      if (regime) {
+        const name = PRESET_REGIMES.find((p) => p.id === regime!.presetId)?.name;
+        warnings.push(
+          `A IA sugeriu um regime cível ("${name}") para devedor público: foi trocado pelo da Fazenda Pública. Se o título fixou outro critério, mude o regime abaixo.`
+        );
+      }
+      regime = {
+        presetId: AI_FAZENDA_ID,
+        justificativa: 'Devedor público: regime montado com o devedor e a data de expedição.',
+        pagina: fazendaPublica.pagina,
+        trecho: fazendaPublica.trecho,
+      };
+    }
   }
 
   const alertas = (Array.isArray(raw.alertas) ? raw.alertas : [])
@@ -629,7 +735,8 @@ export function defaultSelection(ex: AiExtraction): AiSelection {
   ex.partes.forEach((_, i) => (sel[`parte.${i}`] = true));
   ex.parcelas.forEach((_, i) => (sel[`parcela.${i}`] = true));
   if (ex.regime) sel.regime = true;
-  if (ex.multa523) sel.multa523 = true;
+  // A multa do art. 523 não se aplica à Fazenda Pública (art. 534, § 2º, do CPC)
+  if (ex.multa523) sel.multa523 = !(ex.multa523.aplicar && ex.fazendaPublica?.aplicavel);
   ex.honorarios.forEach((_, i) => (sel[`honorario.${i}`] = true));
   if (ex.fazendaPublica?.aplicavel) sel.fazenda = true;
   return sel;
@@ -652,6 +759,26 @@ export function reviewWarnings(ex: AiExtraction, baseDate: string): string[] {
   }
   if (ex.parcelas.some((x) => x.termoInicialJuros === 'TRANSITO') && !p.dataTransito) {
     out.push('Há parcelas com juros desde o trânsito em julgado, mas a data do trânsito não foi encontrada.');
+  }
+  const f = ex.fazendaPublica;
+  if (f?.aplicavel) {
+    if (ex.regime?.presetId === AI_FAZENDA_ID) {
+      if (!f.devedor) out.push('Devedor público não identificado: escolha União ou Estado/DF/Município no regime abaixo.');
+      if (!f.expedicao) {
+        out.push('Sem data de expedição do precatório ou da RPV: o regime supõe requisitório ainda não expedido, sem a EC 136/2025.');
+      }
+    } else {
+      out.push('O devedor é ente público, mas o regime escolhido não é o da Fazenda Pública: confirme o critério no título.');
+    }
+    if (f.expedicao && baseDate && f.expedicao > baseDate) {
+      out.push(`A expedição do requisitório (${formatDateBR(f.expedicao)}) é posterior à data-base do cálculo.`);
+    }
+    if (f.expedicao && p.dataAjuizamento && f.expedicao < p.dataAjuizamento) {
+      out.push('A expedição do requisitório é anterior ao ajuizamento: confira as datas.');
+    }
+    if (ex.multa523?.aplicar) {
+      out.push('A multa do art. 523 não se aplica à Fazenda Pública (art. 534, § 2º, do CPC) e veio desmarcada.');
+    }
   }
   const noSource = ex.parcelas.filter((x) => x.pagina === null).length;
   if (noSource) out.push(`${noSource} parcela(s) sem indicação da página de origem.`);
@@ -723,9 +850,10 @@ export function applyExtraction(
 
   // Regime padrão
   if (on('regime') && ex.regime) {
-    const preset = PRESET_REGIMES.find((p) => p.id === ex.regime!.presetId);
+    const preset = resolveRegime(ex);
     if (preset) {
-      const existing = next.regimes.find((r) => r.name === preset.name);
+      // A descrição distingue regimes da Fazenda Pública que só diferem no critério anterior à expedição
+      const existing = next.regimes.find((r) => r.name === preset.name && r.description === preset.description);
       if (existing) {
         next.defaultRegimeId = existing.id;
       } else {

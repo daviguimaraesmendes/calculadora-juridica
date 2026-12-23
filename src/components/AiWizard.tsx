@@ -14,7 +14,9 @@ import {
 } from 'lucide-react';
 import type { CalculationState } from '../types/calculator';
 import { readPdfPages } from '../engine/importers';
+import { FazendaRegimeFields } from './FazendaRegimePanel';
 import {
+  AI_FAZENDA_ID,
   AI_PROCESS_LABELS,
   FEE_BASE_LABELS,
   analyzePages,
@@ -23,8 +25,10 @@ import {
   buildDocumentMarkdown,
   buildPrompt,
   defaultSelection,
+  emptyFazenda,
   estimateTokens,
   parseAiResponse,
+  resolveRegime,
   reviewWarnings,
   type AiExtraction,
   type AiProcessKey,
@@ -243,6 +247,9 @@ export const AiWizard: React.FC<Props> = ({ currentState, currentSaved, onApply,
   // Cálculo novo começa com a data-base de hoje
   const baseDate = target === 'NEW' ? todayISO() : currentState.caseInfo.baseDate;
   const localWarnings = useMemo(() => (extraction ? reviewWarnings(extraction, baseDate) : []), [extraction, baseDate]);
+  const regime = useMemo(() => (extraction ? resolveRegime(extraction) : null), [extraction]);
+  // Regime da Fazenda Pública marcado sem o devedor: a data de início da EC 136/2025 depende dele
+  const regimePending = !!sel.regime && !!extraction?.regime && !regime;
   const selectedCount = Object.values(sel).filter(Boolean).length;
 
   const apply = () => {
@@ -261,6 +268,17 @@ export const AiWizard: React.FC<Props> = ({ currentState, currentSaved, onApply,
       `Dados preenchidos com IA: ${nParcels} parcela(s) e ${selectedCount} item(ns) aplicados. Confira cada aba antes de usar o demonstrativo.`
     );
   };
+
+  const changeRegime = (presetId: string) =>
+    setExtraction((ex) =>
+      ex?.regime
+        ? {
+            ...ex,
+            regime: { ...ex.regime, presetId, justificativa: null },
+            fazendaPublica: presetId === AI_FAZENDA_ID ? ex.fazendaPublica ?? emptyFazenda() : ex.fazendaPublica,
+          }
+        : ex
+    );
 
   const setAll = (prefix: string, count: number, value: boolean) => {
     const next = { ...sel };
@@ -784,7 +802,39 @@ export const AiWizard: React.FC<Props> = ({ currentState, currentSaved, onApply,
                     <td style={{ width: 28 }}>{check('regime')}</td>
                     <td style={{ width: 190 }}>Regime de correção e juros</td>
                     <td>
-                      <strong>{PRESET_REGIMES.find((r) => r.id === extraction.regime!.presetId)?.name}</strong>
+                      <div className="field" style={{ margin: 0 }}>
+                        <select
+                          aria-label="Regime de correção e juros"
+                          value={extraction.regime.presetId}
+                          onChange={(e) => changeRegime(e.target.value)}
+                        >
+                          <option value={AI_FAZENDA_ID}>Fazenda Pública (devedor e expedição do requisitório)</option>
+                          {PRESET_REGIMES.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {extraction.regime.presetId === AI_FAZENDA_ID && extraction.fazendaPublica && (
+                        <div style={{ margin: '10px 0' }}>
+                          <FazendaRegimeFields
+                            idPrefix="ai-fazenda"
+                            value={extraction.fazendaPublica}
+                            onChange={(v) =>
+                              setExtraction((ex) =>
+                                ex?.fazendaPublica ? { ...ex, fazendaPublica: { ...ex.fazendaPublica, ...v } } : ex
+                              )
+                            }
+                          />
+                          {regime && <div className="field-hint">{regime.description}</div>}
+                        </div>
+                      )}
+                      {!sel.regime && extraction.fazendaPublica?.aplicavel && (
+                        <div className="ai-local-warning">
+                          Desmarcado: as parcelas ficam no regime padrão do cálculo, que pode ser o cível.
+                        </div>
+                      )}
                       {extraction.regime.justificativa && <div className="field-hint">{extraction.regime.justificativa}</div>}
                       <div>{sourceRef(extraction.regime)}</div>
                     </td>
@@ -862,11 +912,17 @@ export const AiWizard: React.FC<Props> = ({ currentState, currentSaved, onApply,
               </label>
             </div>
 
+            {regimePending && (
+              <div className="notice-box" style={{ marginTop: 10 }}>
+                Escolha o devedor (União ou Estado/DF/Município) no regime da Fazenda Pública para aplicar.
+              </div>
+            )}
+
             <div className="ai-foot">
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setStep('SEND')}>
                 Voltar
               </button>
-              <button type="button" className="btn btn-primary" disabled={selectedCount === 0} onClick={apply}>
+              <button type="button" className="btn btn-primary" disabled={selectedCount === 0 || regimePending} onClick={apply}>
                 <Check size={15} /> Aplicar {selectedCount} item(ns) ao cálculo
               </button>
             </div>
