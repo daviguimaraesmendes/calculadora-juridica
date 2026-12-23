@@ -17,7 +17,7 @@ import {
   normalizeState,
   stripIdentity,
 } from './state';
-import { blankPeriod, buildFazendaRegime, PRESET_REGIMES } from './presets';
+import { blankPeriod, buildFazendaRegime, PRESET_REGIMES, prazoConstitucional } from './presets';
 import { parseDateToken, parseMoney, parsePercent } from '../utils/parse';
 import { extractFromLines, indexNumbersToRates } from './importers';
 import { buildExportRows, usedRegimes } from './exporters';
@@ -314,7 +314,8 @@ describe('Fazenda Pública: EC 136/2025 só após a expedição', () => {
   });
 
   it('expedido antes do marco: União desde setembro, demais entes desde agosto', () => {
-    const opts = { expedicao: '2024-05-10', criterioPrevio: 'SELIC' as const };
+    // RPV não tem o prazo do art. 100, § 5º
+    const opts = { expedicao: '2024-05-10', criterioPrevio: 'SELIC' as const, requisitorio: 'RPV' as const };
     const uniao = buildFazendaRegime({ ...opts, devedor: 'UNIAO' });
     const estado = buildFazendaRegime({ ...opts, devedor: 'ESTADO_MUNICIPIO' });
     expect(uniao.periods).toHaveLength(3);
@@ -337,16 +338,106 @@ describe('Fazenda Pública: EC 136/2025 só após a expedição', () => {
   it('as faixas são contínuas e nenhum modelo pronto aplica a EC 136 sem perguntar', () => {
     for (const devedor of ['UNIAO', 'ESTADO_MUNICIPIO'] as const)
       for (const expedicao of ['', '2020-01-10', '2025-08-20', '2025-09-01', '2026-02-10'])
-        for (const criterioPrevio of ['SELIC', 'LEGISLACAO', 'EC136'] as const) {
-          const { periods } = buildFazendaRegime({ devedor, expedicao, criterioPrevio });
-          expect(periods[periods.length - 1].endDate).toBe('');
-          for (let i = 1; i < periods.length; i++) {
-            const seguinte = new Date(`${periods[i - 1].endDate}T12:00:00Z`);
-            seguinte.setUTCDate(seguinte.getUTCDate() + 1);
-            expect(periods[i].startDate).toBe(seguinte.toISOString().slice(0, 10));
+        for (const criterioPrevio of ['SELIC', 'LEGISLACAO', 'EC136'] as const)
+          for (const requisitorio of ['PRECATORIO', 'RPV'] as const) {
+            const { periods } = buildFazendaRegime({ devedor, expedicao, criterioPrevio, requisitorio });
+            expect(periods[0].startDate).toBe('');
+            expect(new Set(periods.map((p) => p.id)).size).toBe(periods.length);
+            expect(periods[periods.length - 1].endDate).toBe('');
+            for (let i = 1; i < periods.length; i++) {
+              const seguinte = new Date(`${periods[i - 1].endDate}T12:00:00Z`);
+              seguinte.setUTCDate(seguinte.getUTCDate() + 1);
+              expect(periods[i].startDate).toBe(seguinte.toISOString().slice(0, 10));
+            }
           }
-        }
     expect(PRESET_REGIMES.some((r) => r.periods.some((p) => p.capBySelic))).toBe(false);
+  });
+});
+
+describe('prazo constitucional do precatório (CF, art. 100, § 5º)', () => {
+  const YM = (de: number, ate: number) => {
+    const out: string[] = [];
+    for (let y = de; y <= ate; y++) for (let m = 1; m <= 12; m++) out.push(`${y}-${String(m).padStart(2, '0')}`);
+    return out;
+  };
+  const serie = (v: number) => Object.fromEntries(YM(2020, 2029).map((m) => [m, v]));
+  const longDb: IndicesDatabase = {
+    ...db,
+    series: { IPCA: serie(0.3), IPCA_E: serie(0.4), SELIC: serie(1), POUPANCA: serie(0.5) },
+  };
+  const run = (r: UpdateRegime, de: string, ate: string) =>
+    calculateSingleAmount(1000, de, ate, de, r, makeCalcContext(longDb, []));
+
+  it('a data-limite segue a norma vigente em cada ano', () => {
+    expect(prazoConstitucional('2020-07-01')).toEqual({ inicio: '2020-07-01', fim: '2021-12-31' });
+    expect(prazoConstitucional('2021-07-02')).toEqual({ inicio: '2022-04-02', fim: '2023-12-31' });
+    expect(prazoConstitucional('2025-04-02')).toEqual({ inicio: '2025-04-02', fim: '2026-12-31' });
+    expect(prazoConstitucional('2025-04-03')).toEqual({ inicio: '2026-02-01', fim: '2027-12-31' });
+    expect(prazoConstitucional('2026-02-02')).toEqual({ inicio: '2027-02-01', fim: '2028-12-31' });
+  });
+
+  it('IPCA + 2% até a data-limite, só IPCA no prazo e juros de novo depois dele', () => {
+    const r = buildFazendaRegime({ devedor: 'ESTADO_MUNICIPIO', expedicao: '2025-11-03', criterioPrevio: 'SELIC' });
+    const c = run(r, '2025-11-03', '2028-03-05');
+    const com = c.months.filter((m) => m.interestRate > 0).map((m) => m.month);
+    expect(com).toEqual(['2025-11', '2025-12', '2026-01', '2028-01', '2028-02']);
+    expect(c.months).toHaveLength(28);
+    expect(c.subtotal).toBeCloseTo(1000 * 1.003 ** 28 * (1 + (5 * 2) / 12 / 100), 6);
+  });
+
+  it('antes do marco, o prazo segue o IPCA-E, sem SELIC (Tema 1.335)', () => {
+    const r = buildFazendaRegime({ devedor: 'UNIAO', expedicao: '2024-03-10', criterioPrevio: 'SELIC' });
+    const idx = new Map(run(r, '2024-01-01', '2026-03-05').months.map((m) => [m.month, `${m.correctionIndex}/${m.interestType}`]));
+    expect(idx.get('2024-03')).toBe('SELIC/SELIC');
+    expect(idx.get('2024-04')).toBe('IPCA_E/NONE');
+    expect(idx.get('2025-08')).toBe('IPCA_E/NONE');
+    expect(idx.get('2025-09')).toBe('IPCA/NONE');
+    expect(idx.get('2025-12')).toBe('IPCA/NONE');
+    expect(idx.get('2026-01')).toBe('IPCA/FIXED_ANNUAL');
+  });
+
+  it('a RPV não tem esse prazo', () => {
+    const r = buildFazendaRegime({ devedor: 'UNIAO', expedicao: '2026-01-10', criterioPrevio: 'SELIC', requisitorio: 'RPV' });
+    expect(r.periods.some((p) => p.label.includes('Prazo constitucional'))).toBe(false);
+    expect(r.name).toContain('RPV');
+  });
+});
+
+describe('base da SELIC quando o teto se aplica', () => {
+  const faixas = (capSelicBase?: 'PRINCIPAL' | 'CONSOLIDATED') =>
+    regime({
+      periods: [
+        { ...blankPeriod('a', 'a'), endDate: '2024-01-31', correctionIndex: 'NONE', interestType: 'SELIC', selicBase: 'CONSOLIDATED' },
+        { ...blankPeriod('b', 'b'), startDate: '2024-02-01', endDate: '2024-02-29', correctionIndex: 'NONE', interestType: 'FIXED_MONTHLY', fixedInterestRate: 10 },
+        { ...blankPeriod('c', 'c'), startDate: '2024-03-01', correctionIndex: 'IPCA', interestType: 'FIXED_ANNUAL', fixedInterestRate: 24, capBySelic: true, capSelicBase },
+      ],
+    });
+  const total = (b?: 'PRINCIPAL' | 'CONSOLIDATED') =>
+    calculateSingleAmount(1000, '2024-01-01', '2024-04-05', '2024-01-01', faixas(b), makeCalcContext(db, []));
+
+  it('só o principal, ou o principal e os juros anteriores sem a SELIC vencida', () => {
+    // jan: SELIC 1% = 10; fev: juros de 10% = 100; mar: teto, SELIC de 1%
+    expect(total('PRINCIPAL').subtotal).toBeCloseTo(1000 + 10 + 100 + 10, 6);
+    expect(total('CONSOLIDATED').subtotal).toBeCloseTo(1000 + 10 + 100 + 11, 6);
+    expect(total('PRINCIPAL').notes[0]).toContain('só sobre o principal');
+    const { months } = total('CONSOLIDATED');
+    expect(months[months.length - 1].correctedBalance).toBeCloseTo(1021, 6);
+  });
+
+  it('na Fazenda Pública, a base é a consolidada para todos os entes', () => {
+    for (const devedor of ['UNIAO', 'ESTADO_MUNICIPIO'] as const) {
+      const { periods } = buildFazendaRegime({ devedor, expedicao: '2025-11-03', criterioPrevio: 'SELIC' });
+      const comTeto = periods.filter((p) => p.capBySelic);
+      expect(comTeto).toHaveLength(2);
+      expect(comTeto.every((p) => p.capSelicBase === 'CONSOLIDATED')).toBe(true);
+    }
+  });
+
+  it('cálculo salvo sem a base reabre sem ela', () => {
+    const st = createInitialState();
+    const abrir = (b?: 'PRINCIPAL') => normalizeState({ ...st, regimes: [faixas(b)] }).regimes[0].periods[2].capSelicBase;
+    expect(abrir()).toBeUndefined();
+    expect(abrir('PRINCIPAL')).toBe('PRINCIPAL');
   });
 });
 

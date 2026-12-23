@@ -4,9 +4,11 @@ import type { UpdateRegime } from '../types/calculator';
 import {
   buildFazendaRegime,
   EC136_INICIO,
+  prazoConstitucional,
   type FazendaCriterioPrevio,
   type FazendaDevedor,
   type FazendaOptions,
+  type FazendaRequisitorio,
 } from '../engine/presets';
 
 /** Devedor ainda sem definição: null (a IA não identificou). */
@@ -20,8 +22,10 @@ export const FazendaRegimeFields: React.FC<{
   onChange: (value: FazendaFieldsValue) => void;
   idPrefix: string;
 }> = ({ value, onChange, idPrefix }) => {
-  const { devedor, expedicao, criterioPrevio } = value;
+  const { devedor, expedicao, criterioPrevio, requisitorio = 'PRECATORIO' } = value;
   const semFasePrevia = !!devedor && !!expedicao && expedicao <= EC136_INICIO[devedor];
+  const prazo = expedicao && requisitorio === 'PRECATORIO' ? prazoConstitucional(expedicao) : null;
+  const br = (d: string) => d.split('-').reverse().join('/');
 
   return (
     <div className="grid-4">
@@ -42,7 +46,18 @@ export const FazendaRegimeFields: React.FC<{
         </select>
       </div>
       <div className="field">
-        <label htmlFor={`${idPrefix}-expedicao`}>Expedição do precatório ou RPV</label>
+        <label htmlFor={`${idPrefix}-requisitorio`}>Requisitório</label>
+        <select
+          id={`${idPrefix}-requisitorio`}
+          value={requisitorio}
+          onChange={(e) => onChange({ ...value, requisitorio: e.target.value as FazendaRequisitorio })}
+        >
+          <option value="PRECATORIO">Precatório</option>
+          <option value="RPV">RPV</option>
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor={`${idPrefix}-expedicao`}>Data de expedição</label>
         <input
           id={`${idPrefix}-expedicao`}
           type="date"
@@ -67,6 +82,11 @@ export const FazendaRegimeFields: React.FC<{
           <span className="field-hint">Expedido antes do início da EC 136/2025: não há fase em aberto.</span>
         )}
       </div>
+      {prazo && (
+        <p className="field-hint" style={{ gridColumn: '1 / -1', margin: 0 }}>
+          Prazo constitucional de pagamento, só com correção e sem juros: de {br(prazo.inicio)} a {br(prazo.fim)}.
+        </p>
+      )}
     </div>
   );
 };
@@ -91,7 +111,8 @@ export const FazendaRegimePanel: React.FC<{ onAdd: (regime: UpdateRegime) => voi
       <FazendaRegimeFields value={options} onChange={setOptions} idPrefix="fazenda" />
       <p className="field-hint" style={{ margin: '10px 0 12px' }}>
         Crédito tributário segue só a SELIC. No prazo constitucional de pagamento do precatório (art. 100, §
-        5º, da CF) incide apenas a correção: divida a faixa e deixe esse intervalo sem juros.
+        5º, da CF) incide apenas a correção: a calculadora separa esse intervalo pela data de expedição. Se o
+        tribunal recebeu o precatório em outra data, ajuste as faixas depois de adicionar o regime.
       </p>
       <button
         type="button"

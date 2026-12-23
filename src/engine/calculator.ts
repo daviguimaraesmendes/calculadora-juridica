@@ -230,6 +230,12 @@ export interface AccrualParts {
   /** Base da SELIC sobre o capital corrigido: 1 ou 1 + juros anteriores (valor consolidado) */
   selicBase: number;
   selicConsolidated: boolean;
+  /** SELIC aplicada como teto, sobre o capital corrigido (já multiplicada pela sua base) */
+  capSelic: number;
+  /** A parte dela que também incide sobre juros simples anteriores à etapa (base consolidada) */
+  capSelicOnInterest: number;
+  /** O mesmo para os juros compostos anteriores à etapa */
+  capSelicOnCompound: number;
 }
 
 const NEUTRAL_PARTS: AccrualParts = {
@@ -244,6 +250,9 @@ const NEUTRAL_PARTS: AccrualParts = {
   selicStarted: false,
   selicBase: 1,
   selicConsolidated: false,
+  capSelic: 0,
+  capSelicOnInterest: 0,
+  capSelicOnCompound: 0,
 };
 
 /** Termo inicial que nunca chega: só correção monetária, sem juros em nenhuma competência */
@@ -253,6 +262,7 @@ export const NO_INTEREST = '9999-12-31';
 interface CapTracker {
   periodId: string;
   label: string;
+  base: RegimePeriod['capSelicBase'];
   /** Fator de correção anterior à faixa (para reconstruir a auditoria) */
   factorBefore: number;
   selicBefore: number;
@@ -265,6 +275,11 @@ interface CapTracker {
   firstYm: string;
   lastYm: string;
 }
+
+const CAP_BASE_LABEL = {
+  PRINCIPAL: ' só sobre o principal corrigido',
+  CONSOLIDATED: ' sobre o principal corrigido e os juros anteriores',
+};
 
 function fmtPct(v: number): string {
   return `${v.toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}%`;
@@ -333,14 +348,17 @@ export function calculateSingleAmount(
   let consolidatedSelic = false;
   let gapMonths = 0;
   let missingMonths = 0;
+  let capSelic = 0;
+  let capSelicOnInterest = 0;
+  let capSelicOnCompound = 0;
   const notes: string[] = [];
   let cap: CapTracker | null = null;
 
-  const effectiveCorrected = (baseFactor: number, selicAcc: number) => {
+  const effectiveCorrected = (baseFactor: number, selicAcc: number, capAcc = capSelic) => {
     const base = amount * baseFactor;
     const sBase =
       consolidatedSelic && interestBeforeSelic !== null ? base * (1 + interestBeforeSelic) : base;
-    const corr = base + sBase * selicAcc;
+    const corr = base + sBase * selicAcc + base * capAcc;
     return { corr, factor: amount !== 0 ? corr / amount : 1 };
   };
 
@@ -360,19 +378,33 @@ export function calculateSingleAmount(
       correctionFactor /= c.corrIntFactor;
       simpleInterest -= c.simple;
       compoundInterestFactor /= c.compound;
-      if (interestBeforeSelic === null) {
-        interestBeforeSelic = simpleInterest + (compoundInterestFactor - 1);
-        simpleAtSelicStart = simpleInterest;
+      const capBefore = capSelic;
+      // Juros anteriores à faixa integram a base consolidada; a SELIC já vencida, nunca
+      const capBase = c.base === 'CONSOLIDATED' ? simpleInterest + compoundInterestFactor : 1;
+      if (c.base) {
+        capSelic += c.selicSum * capBase;
+        if (c.base === 'CONSOLIDATED') {
+          capSelicOnInterest += c.selicSum;
+          capSelicOnCompound += c.selicSum * compoundInterestFactor;
+        }
+      } else {
+        // Cálculo salvo antes da escolha da base: segue a base da faixa anterior
+        if (interestBeforeSelic === null) {
+          interestBeforeSelic = simpleInterest + (compoundInterestFactor - 1);
+          simpleAtSelicStart = simpleInterest;
           compoundAtSelicStart = compoundInterestFactor;
+        }
+        selicSimple += c.selicSum;
       }
-      selicSimple += c.selicSum;
       let cf = c.factorBefore;
-      let acc = c.selicBefore;
+      let acc = 0;
       for (const m of c.months) {
         cf *= m.preFactor;
         acc += m.selicRate / 100;
         const d = details[m.idx];
-        const eff = effectiveCorrected(cf, acc);
+        const eff = c.base
+          ? effectiveCorrected(cf, c.selicBefore, capBefore + acc * capBase)
+          : effectiveCorrected(cf, c.selicBefore + acc);
         details[m.idx] = {
           ...d,
           periodLabel: `${d.periodLabel} → SELIC (teto)`,
@@ -386,7 +418,7 @@ export function calculateSingleAmount(
         };
       }
       notes.push(
-        `${c.label} (${range}): correção + juros somaram ${fmtPct(pct)}, acima da SELIC do período (${fmtPct(selicPct)}); aplicada a SELIC.`
+        `${c.label} (${range}): correção + juros somaram ${fmtPct(pct)}, acima da SELIC do período (${fmtPct(selicPct)}); aplicada a SELIC${c.base ? CAP_BASE_LABEL[c.base] : ''}.`
       );
     } else {
       notes.push(
@@ -435,6 +467,7 @@ export function calculateSingleAmount(
       cap = {
         periodId: period.id,
         label: period.label || 'Faixa com teto pela SELIC',
+        base: period.capSelicBase,
         factorBefore: correctionFactor,
         selicBefore: selicSimple + (selicCompound - 1),
         corrIntFactor: 1,
@@ -588,7 +621,7 @@ export function calculateSingleAmount(
     consolidatedSelic && interestBeforeSelic !== null
       ? baseCorrected * (1 + interestBeforeSelic)
       : baseCorrected;
-  const correctedAmount = baseCorrected + selicBase * selicDecimal;
+  const correctedAmount = baseCorrected + selicBase * selicDecimal + baseCorrected * capSelic;
   const interestAmount = baseCorrected * totalInterestDecimal;
   const compensatoryAmount = baseCorrected * compensatorySum;
   const subtotal = correctedAmount + interestAmount + compensatoryAmount;
@@ -625,6 +658,9 @@ export function calculateSingleAmount(
       selicStarted: interestBeforeSelic !== null,
       selicBase: consolidatedSelic && interestBeforeSelic !== null ? 1 + interestBeforeSelic : 1,
       selicConsolidated: consolidatedSelic,
+      capSelic,
+      capSelicOnInterest,
+      capSelicOnCompound,
     },
   };
 }

@@ -182,11 +182,61 @@ export type FazendaDevedor = 'UNIAO' | 'ESTADO_MUNICIPIO';
 /** Critério entre o marco da EC 136/2025 e a expedição do requisitório (STF, Tema 1.484, sem julgamento). */
 export type FazendaCriterioPrevio = 'SELIC' | 'LEGISLACAO' | 'EC136';
 
+export type FazendaRequisitorio = 'PRECATORIO' | 'RPV';
+
 export interface FazendaOptions {
   devedor: FazendaDevedor;
   /** Data de expedição do precatório ou da RPV (YYYY-MM-DD); vazia se ainda não expedido */
   expedicao: string;
   criterioPrevio: FazendaCriterioPrevio;
+  /** Só o precatório tem o prazo do art. 100, § 5º, da Constituição. Padrão: precatório */
+  requisitorio?: FazendaRequisitorio;
+}
+
+/** Data-limite anual de apresentação do precatório para inclusão no orçamento do ano seguinte. */
+function dataLimite(ano: number): string {
+  if (ano <= 2021) return `${ano}-07-01`;
+  if (ano <= 2025) return `${ano}-04-02`; // EC 114/2021
+  return `${ano}-02-01`; // EC 136/2025
+}
+
+/**
+ * Prazo constitucional de pagamento (CF, art. 100, § 5º): da data-limite em que o precatório entra no
+ * orçamento até 31 de dezembro do ano seguinte. A expedição faz as vezes da apresentação ao tribunal.
+ */
+export function prazoConstitucional(expedicao: string): { inicio: string; fim: string } {
+  let ano = Number(expedicao.slice(0, 4));
+  if (expedicao > dataLimite(ano)) ano += 1;
+  return { inicio: dataLimite(ano), fim: `${ano + 1}-12-31` };
+}
+
+function dayAfter(date: string): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Separa das faixas o prazo constitucional, em que incide só a correção monetária. */
+function aplicarPrazo(periods: RegimePeriod[], inicio: string, fim: string, marco: string): RegimePeriod[] {
+  return periods.flatMap((p) => {
+    const de = p.startDate > inicio ? p.startDate : inicio;
+    const ate = p.endDate && p.endDate < fim ? p.endDate : fim;
+    if (de > ate) return [p];
+    const out: RegimePeriod[] = [];
+    if (p.startDate < de) out.push({ ...p, endDate: dayBefore(de) });
+    out.push(
+      period({
+        id: `${p.id}-prazo`,
+        label: 'Prazo constitucional (art. 100, § 5º, da CF): só correção',
+        startDate: de,
+        endDate: ate,
+        // Tema 1.335 do STF e Res. CNJ 303/2019, art. 21-A, § 5º: IPCA-E, sem SELIC; depois do marco, IPCA
+        correctionIndex: de >= marco ? 'IPCA' : 'IPCA_E',
+      })
+    );
+    if (!p.endDate || p.endDate > ate) out.push({ ...p, id: `${p.id}-apos`, startDate: dayAfter(ate) });
+    return out;
+  });
 }
 
 /**
@@ -209,12 +259,25 @@ function formatDate(date: string): string {
 }
 
 /** Regime de condenação contra a Fazenda Pública, com a EC 136/2025 a partir da expedição. */
-export function buildFazendaRegime({ devedor, expedicao, criterioPrevio }: FazendaOptions): UpdateRegime {
+export function buildFazendaRegime({
+  devedor,
+  expedicao,
+  criterioPrevio,
+  requisitorio = 'PRECATORIO',
+}: FazendaOptions): UpdateRegime {
   const marco = EC136_INICIO[devedor];
   const expedidoAntesDoMarco = !!expedicao && expedicao <= marco;
   const inicioEc136 = expedidoAntesDoMarco ? marco : expedicao;
   const fimPrevio = inicioEc136 ? dayBefore(inicioEc136) : '';
-  const ec136 = { correctionIndex: 'IPCA', interestType: 'FIXED_ANNUAL', fixedInterestRate: 2, capBySelic: true };
+  const ec136 = {
+    correctionIndex: 'IPCA',
+    interestType: 'FIXED_ANNUAL',
+    fixedInterestRate: 2,
+    capBySelic: true,
+    // Res. CJF 983/2026, art. 7º, §§ 3º, 6º e 7º: SELIC sobre o principal e os juros, para todos os entes
+    capSelicBase: 'CONSOLIDATED' as const,
+  };
+  const prazo = expedicao && requisitorio === 'PRECATORIO' ? prazoConstitucional(expedicao) : null;
 
   const periods: RegimePeriod[] = [
     period({
@@ -297,20 +360,25 @@ export function buildFazendaRegime({ devedor, expedicao, criterioPrevio }: Fazen
   }
   if (inicioEc136) {
     partes.push(
-      `Desde ${formatDate(inicioEc136)}${expedidoAntesDoMarco ? '' : ' (expedição)'}: IPCA + juros simples de 2% a.a., limitados à SELIC do mesmo intervalo (${fundamento}).`
+      `Desde ${formatDate(inicioEc136)}${expedidoAntesDoMarco ? '' : ' (expedição)'}: IPCA + juros simples de 2% a.a., limitados à SELIC do mesmo intervalo (${fundamento}). Quando o teto se aplica, a SELIC incide sobre o principal e os juros anteriores (Res. CJF 983/2026, art. 7º).`
+    );
+  }
+  if (prazo) {
+    partes.push(
+      `De ${formatDate(prazo.inicio)} a ${formatDate(prazo.fim)}, prazo constitucional de pagamento do precatório: só correção monetária, sem juros (art. 100, § 5º, da CF; Temas 1.037 e 1.335 do STF).`
     );
   }
 
   const ente = devedor === 'UNIAO' ? 'União' : 'Estado, DF ou Município';
   return {
     id: 'preset-fazenda',
-    name: `Fazenda Pública – ${ente} (${expedicao ? `requisitório expedido em ${formatDate(expedicao)}` : 'requisitório não expedido'})`,
+    name: `Fazenda Pública – ${ente} (${expedicao ? `${requisitorio === 'RPV' ? 'RPV expedida' : 'precatório expedido'} em ${formatDate(expedicao)}` : 'requisitório não expedido'})`,
     description: partes.join(' '),
     proRataMode: 'FULL_MONTH',
     includeStartMonth: true,
     includeEndMonth: false,
     defaultInterestStart: 'CITACAO',
     customInterestDate: '',
-    periods,
+    periods: prazo ? aplicarPrazo(periods, prazo.inicio, prazo.fim, marco) : periods,
   };
 }
