@@ -34,6 +34,7 @@ Módulo separado da calculadora cível, nos termos do PJe-Calc, que é o padrão
 
 - **Página separada** (`trabalhista/index.html` e `src/trabalhista/`), com a mesma identidade visual da calculadora. O cálculo fica no `localStorage` do navegador.
 - **Verbas** (`verbas.ts`): pedidos do período trabalhado, reflexos, rescisórias, FGTS e multas.
+- **EC nº 141/2026** (`FASES_EC141`, em `verbas.ts`): divisor de no máximo 210 desde 16/12/2026 e 200 desde 16/12/2027. O reflexo no repouso tem dois critérios, à escolha do usuário: um sexto (Portaria MTE nº 2.041/2026, art. 11, § 7º; padrão) ou a contagem dos dois repousos. Rever quando os tribunais decidirem.
 - **Atualização** (`atualizacao.ts`): critérios do PJe-Calc. Mês seguinte ao vencimento, mês da liquidação incluído, meses de troca de índice divididos por dias e juros sobre todo o valor corrigido. `TAXA_LEGAL_PJECALC` guarda os meses em que a tabela do PJe-Calc difere da do Banco Central (hoje, só 04/2026); vale só neste módulo, e a tela deixa escolher entre as duas taxas.
 - **Exportação .PJC** (`pjc.ts`): o arquivo sai sem liquidação e marcado como tal. Quem liquida é o PJe-Calc; nunca simular a liquidação nem o hash. Ao mudar o XML, importar e liquidar de novo no PJe-Calc.
 - **IA** (`ia.ts`): só extrai dados de entrada das peças. Nada entra no cálculo sem conferência item a item.

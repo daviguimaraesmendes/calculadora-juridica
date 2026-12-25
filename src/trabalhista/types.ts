@@ -31,6 +31,8 @@ export interface Contrato {
   /** Média ou parcelas variáveis somadas ao último salário no cálculo das verbas rescisórias */
   mediaVariavel: number;
   divisor: number;
+  /** Aplica a jornada de 42 e 40 horas e os dois repousos da EC nº 141/2026 */
+  ec141: boolean;
   aplicarPrescricao: boolean;
   /** Substitui o marco automático de cinco anos antes do ajuizamento */
   prescricaoInformada: string;
@@ -99,6 +101,9 @@ export interface Rescisorias {
 /** Origem da Taxa Legal nos meses em que a tabela do PJe-Calc difere da do Banco Central */
 export type FonteTaxaLegal = 'BCB' | 'PJECALC';
 
+/** Reflexo das horas no repouso desde a EC nº 141/2026: um sexto ou a contagem dos dois repousos */
+export type CriterioRepouso = 'PORTARIA' | 'CALENDARIO';
+
 export interface CalculoTrabalhista {
   versao: 1;
   contrato: Contrato;
@@ -107,6 +112,7 @@ export interface CalculoTrabalhista {
   /** FGTS e multa sobre as verbas salariais cobradas */
   fgtsSobreVerbas: boolean;
   taxaLegal: FonteTaxaLegal;
+  repouso: CriterioRepouso;
 }
 
 /** Característica da verba no PJe-Calc */

@@ -2,8 +2,9 @@ import React from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { formatBRL, formatDateBR, formatYMBR } from '../utils/format';
 import type { Resultado, VerbaAtualizada } from './resultado';
+import { RepousoEscolha } from './RepousoEscolha';
 import { TaxaLegalEscolha } from './TaxaLegalEscolha';
-import type { CalculoTrabalhista, FonteTaxaLegal } from './types';
+import type { CalculoTrabalhista, CriterioRepouso, FonteTaxaLegal } from './types';
 
 const fator = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 9, maximumFractionDigits: 9 });
 const taxa = (v: number) => `${v.toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}%`;
@@ -13,16 +14,26 @@ export const CRITERIOS = [
   'Juros: TRD antes do ajuizamento, nenhum durante a SELIC e Taxa Legal desde 30/08/2024, sobre todo o valor corrigido, como faz o PJe-Calc. Nos meses em que a tabela dele difere da do Banco Central, a página mostra os dois valores e você escolhe.',
   'A correção começa no mês seguinte ao do vencimento (Súmula 381 do TST), inclui o mês da liquidação e divide por dias os meses em que o índice muda.',
   'Reflexos em férias já usufruídas: por falta das datas, no último mês do período concessivo.',
-  'Repouso semanal: domingos e feriados nacionais fixados em lei, com o sábado como dia útil. Feriados locais não entram.',
+  'Divisor: o do contrato. Desde 16/12/2026, no máximo 210 e, desde 16/12/2027, no máximo 200 (EC nº 141/2026, art. 6º; Decreto nº 13.173/2026, art. 5º). No mês da mudança, as horas são divididas pelos dias de cada período.',
+  'Repouso semanal: domingos e feriados nacionais fixados em lei, com o sábado como dia útil. Feriados locais não entram. Desde 16/12/2026, um sexto (Portaria MTE nº 2.041/2026, art. 11, § 7º) ou a contagem dos dois repousos, à escolha do usuário.',
   'O aumento do repouso semanal repercute em 13º, férias e aviso só no trabalho prestado desde 20/03/2023 (OJ 394 da SDI-1).',
   'FGTS: 8% das verbas salariais e do aviso. A multa de 40% ou 20% acompanha a correção de cada mês (OJ 42 da SDI-1).',
 ];
 
-export const ResultadoCard: React.FC<{ calc: CalculoTrabalhista; r: Resultado; imprimindo: boolean; onTaxaLegal: (f: FonteTaxaLegal) => void }> = ({
+interface Props {
+  calc: CalculoTrabalhista;
+  r: Resultado;
+  imprimindo: boolean;
+  onTaxaLegal: (f: FonteTaxaLegal) => void;
+  onRepouso: (c: CriterioRepouso) => void;
+}
+
+export const ResultadoCard: React.FC<Props> = ({
   calc,
   r,
   imprimindo,
   onTaxaLegal,
+  onRepouso,
 }) => (
   <section className="card" aria-label="Resultado">
     <h2 className="card-title">{imprimindo ? 'Resultado' : '4. Resultado'}</h2>
@@ -35,6 +46,7 @@ export const ResultadoCard: React.FC<{ calc: CalculoTrabalhista; r: Resultado; i
         {[...r.avisos, ...(r.faltantes.length ? [`Índice ainda não publicado, tratado como zero: ${r.faltantes.join(', ')}.`] : [])].map((a) => (
           <p key={a} className="notice-box trab-aviso"><AlertTriangle size={14} aria-hidden="true" /> {a}</p>
         ))}
+        {r.repouso && <RepousoEscolha d={r.repouso} criterio={calc.repouso} onChange={onRepouso} />}
         {r.divergencia && <TaxaLegalEscolha d={r.divergencia} fonte={calc.taxaLegal} onChange={onTaxaLegal} />}
         <div className="table-wrap">
           <table className="dm-table trab-resultado">

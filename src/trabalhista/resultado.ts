@@ -28,6 +28,13 @@ export interface Resultado extends Omit<ResultadoVerbas, 'verbas'> {
   faltantes: string[];
   /** Existe quando o cálculo passa por mês em que a tabela do PJe-Calc difere da do Banco Central */
   divergencia: DivergenciaTaxaLegal | null;
+  /** Existe quando há reflexo de horas no repouso desde a EC nº 141/2026 */
+  repouso: DivergenciaRepouso | null;
+}
+
+export interface DivergenciaRepouso {
+  totalPortaria: number;
+  totalCalendario: number;
 }
 
 export interface DivergenciaTaxaLegal {
@@ -55,15 +62,17 @@ export function atualizarVerbas(verbas: Verba[], a: Atualizador, fim: string): V
 
 export function calcular(calc: CalculoTrabalhista, series: Series): Resultado {
   const r = apurarVerbas(calc);
-  if (r.erros.length) return { ...r, verbas: [], nominal: 0, corrigido: 0, juros: 0, total: 0, faltantes: [], divergencia: null };
-  const apurar = (fonte: FonteTaxaLegal) => {
+  if (r.erros.length) return { ...r, verbas: [], nominal: 0, corrigido: 0, juros: 0, total: 0, faltantes: [], divergencia: null, repouso: null };
+  const apurar = (fonte: FonteTaxaLegal, nominais = r.verbas) => {
     const a = criarAtualizador(series, calc.contrato.ajuizamento, calc.contrato.liquidacao, fonte);
-    const verbas = atualizarVerbas(r.verbas, a, fimContrato(calc.contrato));
+    const verbas = atualizarVerbas(nominais, a, fimContrato(calc.contrato));
     return { a, verbas, total: soma(verbas, (v) => v.total) };
   };
   const { a, verbas, total } = apurar(calc.taxaLegal);
   const meses = a.divergentes().map((ym) => ({ ym, bcb: series.TAXA_LEGAL[ym], pjecalc: TAXA_LEGAL_PJECALC[ym] }));
   const outro = meses.length ? apurar(calc.taxaLegal === 'BCB' ? 'PJECALC' : 'BCB').total : 0;
+  const criterio = calc.repouso === 'PORTARIA' ? 'CALENDARIO' : 'PORTARIA';
+  const outroRepouso = r.escolheRepouso ? apurar(calc.taxaLegal, apurarVerbas({ ...calc, repouso: criterio }).verbas).total : 0;
   return {
     ...r,
     verbas,
@@ -74,6 +83,9 @@ export function calcular(calc: CalculoTrabalhista, series: Series): Resultado {
     faltantes: a.faltantes(),
     divergencia: meses.length
       ? { meses, totalBcb: calc.taxaLegal === 'BCB' ? total : outro, totalPjecalc: calc.taxaLegal === 'BCB' ? outro : total }
+      : null,
+    repouso: r.escolheRepouso
+      ? { totalPortaria: criterio === 'PORTARIA' ? outroRepouso : total, totalCalendario: criterio === 'PORTARIA' ? total : outroRepouso }
       : null,
   };
 }

@@ -17,6 +17,7 @@ export function lerCopia(texto: string): CalculoTrabalhista {
     pedidos: j.pedidos.map((p: Parameters<typeof novoPedido>[1] & { tipo: Parameters<typeof novoPedido>[0] }) => novoPedido(p.tipo, p)),
     fgtsSobreVerbas: j.fgtsSobreVerbas !== false,
     taxaLegal: j.taxaLegal === 'BCB' ? 'BCB' : 'PJECALC',
+    repouso: j.repouso === 'CALENDARIO' ? 'CALENDARIO' : 'PORTARIA',
   };
 }
 
