@@ -44,8 +44,9 @@ export const RegimeHelper: React.FC<{ onUse: (regime: UpdateRegime) => void }> =
         <HelpCircle size={15} /> Não sei qual modelo usar
       </summary>
       <p className="field-hint" style={{ margin: '8px 0 12px' }}>
-        Vale primeiro o que está na decisão ou no contrato. Se o devedor é a União, um estado, um município ou
-        uma autarquia, use o quadro “Condenação contra a Fazenda Pública”, abaixo.
+        Vale primeiro o que está na decisão ou no contrato. Verbas de emprego e condenação da União, de estado,
+        de município ou de autarquia têm quadro próprio, abaixo: “Crédito trabalhista” e “Condenação contra a
+        Fazenda Pública”.
       </p>
       <div className="grid-4">
         <div className="field" style={{ gridColumn: 'span 2' }}>

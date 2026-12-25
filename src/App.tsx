@@ -459,6 +459,7 @@ export default function App() {
 
         {activeTab === 'REGIMES' && (
           <RegimesTab
+            filingDate={state.caseInfo.filingDate}
             regimes={state.regimes}
             defaultRegimeId={state.defaultRegimeId}
             onChange={(regimes, defaultRegimeId) =>

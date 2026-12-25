@@ -384,3 +384,53 @@ export function buildFazendaRegime({
     periods: prazo ? aplicarPrazo(periods, prazo.inicio, prazo.fim, marco) : periods,
   };
 }
+
+/**
+ * Crédito trabalhista contra empregador privado (STF, ADC 58; TST, SDI-1, E-ED-RR-713-03.2010.5.04.0029):
+ * IPCA-E + TRD antes da ação, SELIC do ajuizamento até 29/08/2024 e IPCA + Taxa Legal desde 30/08/2024.
+ * Ação ajuizada depois desse marco não passa pela fase da SELIC.
+ */
+export function buildTrabalhistaRegime(ajuizamento: string): UpdateRegime {
+  const marco = LEI_14905_PERIOD.startDate;
+  const comSelic = ajuizamento < marco;
+  const periods: RegimePeriod[] = [
+    period({
+      id: 'p1',
+      label: 'Fase pré-judicial: IPCA-E + TRD (ADC 58; Lei nº 8.177/1991, art. 39)',
+      endDate: dayBefore(ajuizamento),
+      correctionIndex: 'IPCA_E',
+      interestType: 'TR',
+    }),
+  ];
+  if (comSelic) {
+    periods.push(
+      period({
+        id: 'p2',
+        label: 'Fase judicial: SELIC (ADC 58)',
+        startDate: ajuizamento,
+        endDate: dayBefore(marco),
+        correctionIndex: 'SELIC',
+        interestType: 'SELIC',
+      })
+    );
+  }
+  periods.push({ ...LEI_14905_PERIOD, id: 'p3', startDate: comSelic ? marco : ajuizamento });
+
+  return {
+    id: 'preset-trabalhista',
+    name: `Trabalhista – ADC 58 (ação ajuizada em ${formatDate(ajuizamento)})`,
+    description: [
+      `Até ${formatDate(dayBefore(ajuizamento))}: IPCA-E + TRD (ADC 58 do STF; Lei nº 8.177/1991, art. 39, caput).`,
+      comSelic ? `De ${formatDate(ajuizamento)} a 29/08/2024: SELIC, sem outro índice nem juros.` : '',
+      `Desde ${formatDate(comSelic ? marco : ajuizamento)}: IPCA + Taxa Legal (Lei nº 14.905/2024; TST, SDI-1, E-ED-RR-713-03.2010.5.04.0029).`,
+    ]
+      .filter(Boolean)
+      .join(' '),
+    proRataMode: 'FULL_MONTH',
+    includeStartMonth: true,
+    includeEndMonth: false,
+    defaultInterestStart: 'PARCEL_DATE',
+    customInterestDate: '',
+    periods,
+  };
+}

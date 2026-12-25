@@ -16,8 +16,11 @@ import { SeriesSelect } from './SeriesSelect';
 import { CustomSeriesPanel } from './CustomSeriesPanel';
 import { RegimeHelper } from './RegimeHelper';
 import { FazendaRegimePanel } from './FazendaRegimePanel';
+import { TrabalhistaRegimePanel } from './TrabalhistaRegimePanel';
 
 interface Props {
+  /** Data do ajuizamento informada na aba 1 */
+  filingDate: string;
   regimes: UpdateRegime[];
   defaultRegimeId: string;
   onChange: (regimes: UpdateRegime[], defaultRegimeId: string) => void;
@@ -38,6 +41,7 @@ const INTEREST_LEADING = [
 ];
 
 export const RegimesTab: React.FC<Props> = ({
+  filingDate,
   regimes,
   defaultRegimeId,
   onChange,
@@ -180,6 +184,8 @@ export const RegimesTab: React.FC<Props> = ({
       </div>
 
       <RegimeHelper onUse={addAsDefault} />
+
+      <TrabalhistaRegimePanel filingDate={filingDate} onUse={addAsDefault} />
 
       <FazendaRegimePanel onAdd={addFromModel} />
 
