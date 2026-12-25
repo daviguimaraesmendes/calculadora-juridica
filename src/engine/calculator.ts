@@ -140,6 +140,35 @@ export function resolveInterestStartDate(
   }
 }
 
+const MARCO_SEM_DATA: Partial<Record<InterestStartMode, [campo: keyof CaseInfo, nome: string]>> = {
+  CITACAO: ['citationDate', 'da citação'],
+  AJUIZAMENTO: ['filingDate', 'do ajuizamento'],
+  TRANSITO: ['finalityDate', 'do trânsito em julgado'],
+};
+
+/**
+ * Parcelas cujos juros dependem de um marco do processo que não foi informado. Sem a data,
+ * resolveInterestStartDate conta os juros desde a própria parcela, o que pode aumentar o débito.
+ */
+export function missingInterestStartWarnings(
+  state: Pick<CalculationState, 'caseInfo' | 'regimes' | 'defaultRegimeId' | 'parcels'>
+): string[] {
+  const { caseInfo, regimes, defaultRegimeId, parcels } = state;
+  const fallback = regimes.find((r) => r.id === defaultRegimeId) || regimes[0];
+  const counts = new Map<InterestStartMode, number>();
+  for (const parcel of parcels) {
+    const regime = regimes.find((r) => r.id === parcel.regimeId) || fallback;
+    if (!regime || !regime.periods.some((p) => p.interestType !== 'NONE' || p.compensatoryRateMonthly > 0)) continue;
+    const mode = (parcel.interestStartOverride as InterestStartMode) || regime.defaultInterestStart;
+    const marco = MARCO_SEM_DATA[mode];
+    if (marco && !caseInfo[marco[0]]) counts.set(mode, (counts.get(mode) || 0) + 1);
+  }
+  return Array.from(counts, ([mode, n]) => {
+    const nome = MARCO_SEM_DATA[mode]![1];
+    return `Falta a data ${nome} (aba 1), usada como início dos juros em ${n} parcela(s). Sem ela, os juros são contados desde a data de cada parcela.`;
+  });
+}
+
 function isSelicPeriod(p: RegimePeriod): boolean {
   return p.correctionIndex === 'SELIC' || p.interestType === 'SELIC';
 }
@@ -680,6 +709,7 @@ export function runCalculation(
   const fallbackRegime = regimeMap.get(defaultRegimeId) || regimes[0];
 
   if (!baseDate) globalWarnings.push('Data-base da atualização não informada.');
+  globalWarnings.push(...missingInterestStartWarnings(state));
 
   const parcelResults: ParcelResult[] = parcels.map((parcel) => {
     const regime = regimeMap.get(parcel.regimeId) || fallbackRegime;

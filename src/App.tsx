@@ -25,7 +25,7 @@ import {
 } from './utils/cloudCalc';
 import { getSavedGitHubToken } from './utils/gistSync';
 import { printTitle } from './engine/exporters';
-import { runCalculation } from './engine/calculator';
+import { missingInterestStartWarnings, runCalculation } from './engine/calculator';
 import { formatBRL } from './utils/format';
 import { CaseInfoTab } from './components/CaseInfoTab';
 import { RegimesTab } from './components/RegimesTab';
@@ -412,12 +412,28 @@ export default function App() {
           onClick={() => setActiveTab('REPORT')}
         >
           <FileText size={15} /> 5. Demonstrativo / PDF
+          {result.warnings.length > 0 && (
+            <span className="tab-badge" title="Avisos para conferir antes de emitir">
+              {result.warnings.length} {result.warnings.length === 1 ? 'aviso' : 'avisos'}
+            </span>
+          )}
         </button>
       </nav>
 
       {/* Conteúdo */}
       <main className="main-content">
         {dbError && <div className="notice-box no-print">{dbError}</div>}
+        {activeTab !== 'REPORT' &&
+          missingInterestStartWarnings(state).map((aviso) => (
+            <div key={aviso} className="notice-box no-print" role="status">
+              {aviso}{' '}
+              {activeTab !== 'CASE' && (
+                <button type="button" className="btn btn-sm" onClick={() => setActiveTab('CASE')}>
+                  Informar a data
+                </button>
+              )}
+            </div>
+          ))}
         {cloudMsg && (
           <div className="notice-box no-print" style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
             <span>{cloudMsg}</span>

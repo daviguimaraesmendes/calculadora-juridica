@@ -14,6 +14,7 @@ import { PRESET_REGIMES, blankPeriod, cloneRegime } from '../engine/presets';
 import { makeSeriesContext } from '../engine/series';
 import { SeriesSelect } from './SeriesSelect';
 import { CustomSeriesPanel } from './CustomSeriesPanel';
+import { RegimeHelper } from './RegimeHelper';
 import { FazendaRegimePanel } from './FazendaRegimePanel';
 
 interface Props {
@@ -60,6 +61,11 @@ export const RegimesTab: React.FC<Props> = ({
   const addFromModel = (model: UpdateRegime) => {
     const cloned = cloneRegime(model);
     onChange([...regimes, cloned], defaultRegimeId || cloned.id);
+  };
+
+  const addAsDefault = (model: UpdateRegime) => {
+    const cloned = cloneRegime(model);
+    onChange([...regimes, cloned], cloned.id);
   };
 
   const addBlankRegime = () => {
@@ -172,6 +178,8 @@ export const RegimesTab: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      <RegimeHelper onUse={addAsDefault} />
 
       <FazendaRegimePanel onAdd={addFromModel} />
 
