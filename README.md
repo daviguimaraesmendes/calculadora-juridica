@@ -28,6 +28,18 @@ Aplicação web estática hospedada no GitHub Pages para atualização monetári
 - **Identificador do cálculo (à moda do PROJEF)**: cada cálculo novo recebe um identificador de 16 caracteres (ex.: `7KQ2-M9XD-4TPA-3VRH`). Salvo na nuvem, o cálculo reabre em qualquer computador pelo identificador ou pelo link `…/calculadora-juridica/#c=<identificador>`, que pode sair impresso no demonstrativo para conferência pelo juízo. A cópia fica no ramo `calculos` deste repositório, cifrada com AES-GCM 256 por chave derivada do próprio identificador: o arquivo público é ilegível sem ele. Abrir não exige login; gravar exige token do GitHub com permissão `Contents: Read and write` no repositório, guardado só no navegador. Versões salvas são imutáveis: quem abre um cálculo pelo identificador (inclusive o próprio autor) recebe uma cópia com identificador novo, que registra o cálculo de origem ("Elaborado a partir do cálculo …") e pode ser corrigida e salva sem tocar no original; e alterar um cálculo já salvo e salvar de novo gera nova versão, com novo identificador, mantendo a anterior intacta. Se o demonstrativo for exportado com o identificador marcado, a versão atual é salva antes, para que o link abra exatamente o que foi impresso.
 - **Portabilidade**: `.json` (com opção de remover responsável, partes e dados do processo) e sincronização opcional via GitHub Gist privado.
 
+## Cálculo trabalhista (`/trabalhista/`)
+
+Módulo separado da calculadora cível, nos termos do PJe-Calc, que é o padrão da Justiça do Trabalho.
+
+- **Página separada** (`trabalhista/index.html` e `src/trabalhista/`), com a mesma identidade visual da calculadora. O cálculo fica no `localStorage` do navegador.
+- **Verbas** (`verbas.ts`): pedidos do período trabalhado, reflexos, rescisórias, FGTS e multas.
+- **Atualização** (`atualizacao.ts`): critérios do PJe-Calc. Mês seguinte ao vencimento, mês da liquidação incluído, meses de troca de índice divididos por dias e juros sobre todo o valor corrigido. `TAXA_LEGAL_PJECALC` guarda os meses em que a tabela do PJe-Calc difere da do Banco Central (hoje, só 04/2026); vale só neste módulo, e a tela deixa escolher entre as duas taxas.
+- **Exportação .PJC** (`pjc.ts`): o arquivo sai sem liquidação e marcado como tal. Quem liquida é o PJe-Calc; nunca simular a liquidação nem o hash. Ao mudar o XML, importar e liquidar de novo no PJe-Calc.
+- **IA** (`ia.ts`): só extrai dados de entrada das peças. Nada entra no cálculo sem conferência item a item.
+- **Municípios** (`public/data/municipios-pjecalc.json`): códigos da tabela do PJe-Calc, que não são os do IBGE.
+- **Fora do arquivo**: dano moral, honorários e histórico salarial. INSS, IR e custas são apurados no PJe-Calc.
+
 ## EC nº 136/2025
 
 A emenda rege a atualização do requisitório, da expedição do precatório ou da RPV até o pagamento. O painel "Condenação contra a Fazenda Pública", na aba de regimes, pede o devedor, o tipo de requisitório e a data de expedição e monta as faixas (`buildFazendaRegime`, em `src/engine/presets.ts`):

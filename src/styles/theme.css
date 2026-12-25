@@ -1075,7 +1075,7 @@ table.series-grid th {
 }
 
 .start-inner {
-  max-width: 920px;
+  max-width: 1080px;
   width: 100%;
   text-align: center;
 }
@@ -1093,11 +1093,12 @@ table.series-grid th {
 
 .start-cards {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
   gap: 18px;
 }
 
 .start-card {
+  text-decoration: none;
   appearance: none;
   text-align: left;
   display: flex;

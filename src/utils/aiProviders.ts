@@ -150,6 +150,8 @@ export interface AiCallParams {
   baseUrl?: string;
   prompt: string;
   signal?: AbortSignal;
+  /** Esquema da resposta no Gemini; sem ele, usa o da calculadora cível */
+  schema?: Record<string, unknown>;
 }
 
 function friendlyError(status: number, body: string, provider: string): Error {
@@ -174,7 +176,7 @@ async function callGemini(p: AiCallParams, withSchema = true): Promise<string> {
   const model = p.model.replace(/^models\//, '').trim() || AI_PROVIDERS.gemini.defaultModel;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const generationConfig: Record<string, unknown> = { temperature: 0, responseMimeType: 'application/json' };
-  if (withSchema) generationConfig.responseSchema = geminiResponseSchema();
+  if (withSchema) generationConfig.responseSchema = p.schema ?? geminiResponseSchema();
   const resp = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': p.apiKey },

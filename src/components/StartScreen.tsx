@@ -1,5 +1,5 @@
 import React from 'react';
-import { Calculator, FileText, Sparkles } from 'lucide-react';
+import { Briefcase, Calculator, FileText, Sparkles } from 'lucide-react';
 
 interface Props {
   /** Há um cálculo em andamento neste navegador */
@@ -44,6 +44,20 @@ export const StartScreen: React.FC<Props> = ({ hasCurrent, currentLabel, onManua
           </span>
           <span className="start-card-cta">{hasCurrent ? `Continuar: ${currentLabel}` : 'Abrir a calculadora'}</span>
         </button>
+
+        <a className="start-card" href="./trabalhista/">
+          <span className="start-card-icon">
+            <Briefcase size={26} />
+          </span>
+          <span className="start-card-title">Cálculo trabalhista</span>
+          <span className="start-card-text">
+            Módulo próprio, nos critérios do PJe-Calc: horas extras, adicionais, rescisórias, reflexos e FGTS, com
+            preenchimento por IA.
+          </span>
+          <span className="start-card-cta">
+            <FileText size={14} /> Exportar em .PJC
+          </span>
+        </a>
       </div>
 
       <p className="field-hint start-note">
