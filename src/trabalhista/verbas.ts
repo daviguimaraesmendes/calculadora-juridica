@@ -41,6 +41,8 @@ export interface ResultadoVerbas {
   erros: string[];
   avisos: string[];
   prescricao: string;
+  /** Há reflexo de horas no repouso desde a EC nº 141/2026: os dois critérios dão valores diferentes */
+  escolheRepouso: boolean;
 }
 
 export function salarioEm(c: Contrato, ym: string): number {
@@ -95,14 +97,44 @@ export function avosFerias(inicio: string, fim: string): number {
   return n;
 }
 
-/** Repousos (domingos e feriados nacionais) sobre dias úteis, com o sábado como dia útil. */
-export function fatorDsr(ym: string): number {
+/**
+ * EC nº 141/2026, art. 6º: 42 horas em 16/12/2026 e 40 em 16/12/2027, com dois repousos por semana. Os divisores
+ * estão no Decreto nº 13.173/2026, art. 5º, que preserva o menor.
+ */
+const FASES_EC141 = [
+  { desde: '2026-12-16', divisor: 210 },
+  { desde: '2027-12-16', divisor: 200 },
+];
+export const INICIO_EC141 = FASES_EC141[0].desde;
+
+/** Divisor na data: o do contrato ou o da EC nº 141/2026, se menor. */
+export function divisorEm(c: Pick<Contrato, 'divisor' | 'ec141'>, data: string): number {
+  const fase = c.ec141 ? FASES_EC141.filter((f) => f.desde <= data).at(-1) : undefined;
+  return Math.min(c.divisor, fase?.divisor ?? Infinity);
+}
+
+/** Trechos do mês, dentro da janela, em que o divisor e o repouso não mudam. O peso é a fração dos dias. */
+function trechos(c: Contrato, ym: string, j: Janela): { de: string; ate: string; peso: number; divisor: number; dois: boolean }[] {
+  const de = maior(`${ym}-01`, j.de);
+  const ate = menor(fimDoMes(ym), j.ate);
+  const cortes = c.ec141 ? FASES_EC141.map((f) => f.desde).filter((d) => d > de && d <= ate) : [];
+  const total = diasDentro(ym, de, ate);
+  return [de, ...cortes].map((inicio, i) => {
+    const fim = cortes[i] ? somaDias(cortes[i], -1) : ate;
+    return { de: inicio, ate: fim, peso: diasDentro(ym, inicio, fim) / total, divisor: divisorEm(c, inicio), dois: c.ec141 && inicio >= INICIO_EC141 };
+  });
+}
+
+/** Repousos e feriados nacionais sobre dias úteis no intervalo. Com um repouso, o sábado é dia útil. */
+export function fatorDsr(de: string, ate: string, doisRepousos = false): number {
   let repousos = 0;
-  const total = diasNoMes(ym);
-  for (let d = `${ym}-01`; d <= fimDoMes(ym); d = somaDias(d, 1)) {
-    if (diaDaSemana(d) === 0 || ehFeriadoNacional(d)) repousos++;
+  let total = 0;
+  for (let d = de; d <= ate; d = somaDias(d, 1)) {
+    total++;
+    const semana = diaDaSemana(d);
+    if (semana === 0 || (doisRepousos && semana === 6) || ehFeriadoNacional(d)) repousos++;
   }
-  return repousos / (total - repousos);
+  return total > repousos ? repousos / (total - repousos) : 0;
 }
 
 interface Janela {
@@ -141,7 +173,7 @@ export function apurarVerbas(calc: CalculoTrabalhista): ResultadoVerbas {
   const erros = validar(calc);
   const avisos: string[] = [];
   const prescricao = dataPrescricao(c);
-  if (erros.length) return { verbas: [], erros, avisos, prescricao };
+  if (erros.length) return { verbas: [], erros, avisos, prescricao, escolheRepouso: false };
 
   const verbas: Verba[] = [];
   const fim = fimContrato(c);
@@ -202,11 +234,30 @@ export function apurarVerbas(calc: CalculoTrabalhista): ResultadoVerbas {
       return t + extra;
     }, salarioEm(c, ym));
 
+  /** Hora normal do mês; quando o divisor muda no meio dele, as horas são divididas pelos dias de cada trecho. */
+  const horaNormal = (ym: string, j: Janela) => baseHora(ym) * trechos(c, ym, j).reduce((t, x) => t + x.peso / x.divisor, 0);
+  /** Fator do repouso no mês, ponderado pelo valor das horas em cada trecho */
+  const repousoDoMes = (ym: string, j: Janela) => {
+    const partes = trechos(c, ym, j);
+    if (partes.every((x) => !x.dois)) return fatorDsr(`${ym}-01`, fimDoMes(ym));
+    const inteiro = (x: (typeof partes)[number]) =>
+      x.dois
+        ? calc.repouso === 'PORTARIA'
+          ? 1 / 6
+          : fatorDsr(ym === ymDe(INICIO_EC141) ? INICIO_EC141 : `${ym}-01`, fimDoMes(ym), true)
+        : fatorDsr(`${ym}-01`, somaDias(INICIO_EC141, -1));
+    const valor = partes.reduce((t, x) => t + x.peso / x.divisor, 0);
+    return partes.reduce((t, x) => t + (x.peso / x.divisor) * inteiro(x), 0) / valor;
+  };
+  let escolheRepouso = false;
+
   for (const p of calc.pedidos) {
     const j = janela(p);
     const horas = (ym: string, prop: number) => p.horasPorMes[ym] ?? p.horas * prop;
     const base = { id: p.id, origem: '', assunto: ASSUNTO[p.tipo], caracteristica: 'COMUM' as const };
     const pct = p.percentual.toLocaleString('pt-BR');
+    const divisores = [...new Set([maior(j.de, c.admissao), ...FASES_EC141.map((f) => f.desde).filter((d) => d > j.de && d <= j.ate)].map((d) => divisorEm(c, d)))];
+    const baseDaHora = `base ÷ ${divisores.length > 1 ? `${divisores.join(', depois ')}, pela EC nº 141/2026` : divisores[0]}`;
 
     if (p.tipo === 'UNICA') {
       if (prescricao && p.de < prescricao) avisos.push(`${p.nome}: vencida antes de ${br(prescricao)}, ficou fora pela prescrição.`);
@@ -255,16 +306,16 @@ export function apurarVerbas(calc: CalculoTrabalhista): ResultadoVerbas {
     let oc: Ocorrencia[] = [];
     let salarial = true;
     if (p.tipo === 'HORAS_EXTRAS' || p.tipo === 'INTERVALO') {
-      memoria = `Hora normal (base ÷ ${c.divisor}) + ${pct}%, pela quantidade de horas do mês`;
-      oc = mensal(j, (ym, prop) => (baseHora(ym) / c.divisor) * (1 + p.percentual / 100) * horas(ym, prop));
+      memoria = `Hora normal (${baseDaHora}) + ${pct}%, pela quantidade de horas do mês`;
+      oc = mensal(j, (ym, prop) => horaNormal(ym, j) * (1 + p.percentual / 100) * horas(ym, prop));
       if (p.tipo === 'INTERVALO') {
         salarial = false;
         memoria += '; natureza indenizatória (art. 71, § 4º, da CLT)';
         if (j.de < REFORMA) avisos.push(`${p.nome}: antes de 11/11/2017 a parcela tinha natureza salarial (Súmula 437 do TST). Lance esse trecho como horas extras.`);
       }
     } else if (p.tipo === 'ADICIONAL_NOTURNO') {
-      memoria = `${pct}% da hora normal (base ÷ ${c.divisor}), pela quantidade de horas noturnas do mês`;
-      oc = mensal(j, (ym, prop) => (baseHora(ym) / c.divisor) * (p.percentual / 100) * horas(ym, prop));
+      memoria = `${pct}% da hora normal (${baseDaHora}), pela quantidade de horas noturnas do mês`;
+      oc = mensal(j, (ym, prop) => horaNormal(ym, j) * (p.percentual / 100) * horas(ym, prop));
     } else if (p.tipo === 'INSALUBRIDADE') {
       memoria = `${pct}% ${p.base ? 'da base informada' : 'do salário mínimo do mês'}`;
       oc = mensal(j, (ym, prop) => adicionalInsalubridade(p, ym) * prop);
@@ -300,12 +351,16 @@ export function apurarVerbas(calc: CalculoTrabalhista): ResultadoVerbas {
 
     const media = new Map(lancadas.map((o) => [o.ym, o.devido]));
     if (p.dsr) {
+      const dois = c.ec141 && j.ate >= INICIO_EC141;
+      escolheRepouso ||= dois;
+      const antes = 'valor do mês ÷ dias úteis (segunda a sábado) × domingos e feriados nacionais';
+      const depois = calc.repouso === 'PORTARIA' ? 'um sexto do valor' : 'valor ÷ dias úteis (segunda a sexta) × sábados, domingos e feriados nacionais';
       const dsr = reflexo(
         'dsr',
         'DSR',
-        'Valor do mês ÷ dias úteis (segunda a sábado) × domingos e feriados nacionais',
+        !dois ? antes.replace('v', 'V') : j.de >= INICIO_EC141 ? depois.replace(/^./, (l) => l.toUpperCase()) : `Até 15/12/2026, ${antes}; depois, ${depois}`,
         ASSUNTO[p.tipo],
-        lancadas.map((o) => ({ ym: o.ym, devido: o.devido * fatorDsr(o.ym), pago: 0 }))
+        lancadas.map((o) => ({ ym: o.ym, devido: o.devido * repousoDoMes(o.ym, j), pago: 0 }))
       );
       somarFgts(dsr);
       // OJ 394 da SDI-1: o DSR majorado repercute nas demais verbas só no trabalho prestado a partir de 20/03/2023
@@ -438,7 +493,7 @@ export function apurarVerbas(calc: CalculoTrabalhista): ResultadoVerbas {
   if (encerrado && c.ajuizamento > somaAnos(c.demissao, 2)) {
     avisos.push('O ajuizamento passou de dois anos da saída: confira a prescrição bienal (art. 7º, XXIX, da Constituição).');
   }
-  return { verbas, erros, avisos: [...new Set(avisos)], prescricao };
+  return { verbas, erros, avisos: [...new Set(avisos)], prescricao, escolheRepouso };
 }
 
 const br = (iso: string) => iso.split('-').reverse().join('/');

@@ -7,7 +7,7 @@ import { MOTIVOS } from './ia';
 import { carregarMunicipios, ufDo, type Municipios } from './municipios';
 import { processoValido } from './pjc';
 import type { Contrato, FaixaSalarial, Motivo } from './types';
-import { dataPrescricao } from './verbas';
+import { dataPrescricao, INICIO_EC141 } from './verbas';
 
 interface Props {
   contrato: Contrato;
@@ -127,7 +127,7 @@ export const ContratoCard: React.FC<Props> = ({ contrato: c, onChange }) => {
       <details className="trab-mais">
         <summary>Ajustes: divisor, variáveis e prescrição</summary>
         <div className="grid-4">
-          <Campo rotulo="Divisor de horas" ajuda="220 na jornada de 44 horas semanais; 200 na de 40; 180 na de 36.">
+          <Campo rotulo="Divisor de horas" ajuda="220 na jornada de 44 horas semanais; 210 na de 42; 200 na de 40; 180 na de 36. Informe o que valia no contrato: a mudança da EC nº 141/2026 é feita pela página.">
             {(id) => <NumberField id={id} kind="integer" value={c.divisor} onChange={(divisor) => onChange({ divisor })} />}
           </Campo>
           <Campo rotulo="Média de variáveis (R$)" ajuda="Comissões e outras parcelas já pagas que entram na base das verbas rescisórias. Não inclua as verbas pedidas aqui: os reflexos delas são apurados à parte.">
@@ -144,6 +144,18 @@ export const ContratoCard: React.FC<Props> = ({ contrato: c, onChange }) => {
             <input type="checkbox" checked={c.aplicarPrescricao} onChange={(e) => onChange({ aplicarPrescricao: e.target.checked })} />
             Aplicar a prescrição de cinco anos
           </label>
+          {(c.motivo === 'ATIVO' ? c.liquidacao : c.demissao) >= INICIO_EC141 && (
+            <div className="trab-ec141">
+              <label className="checkbox-row">
+                <input type="checkbox" checked={c.ec141} onChange={(e) => onChange({ ec141: e.target.checked })} />
+                Aplicar a EC nº 141/2026
+              </label>
+              <span className="field-hint">
+                Divisor 210 desde 16/12/2026 e 200 desde 16/12/2027, se o informado for maior, e dois repousos. Desmarque se a mudança
+                ainda não alcança o contrato, como em contrato público sem aditamento (art. 9º).
+              </span>
+            </div>
+          )}
         </div>
       </details>
     </section>

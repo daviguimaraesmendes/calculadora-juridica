@@ -52,6 +52,7 @@ export function calculoVazio(): CalculoTrabalhista {
       salarios: [{ desde: '', valor: 0 }],
       mediaVariavel: 0,
       divisor: 220,
+      ec141: true,
       aplicarPrescricao: true,
       prescricaoInformada: '',
     },
@@ -76,6 +77,7 @@ export function calculoVazio(): CalculoTrabalhista {
     pedidos: [],
     fgtsSobreVerbas: true,
     taxaLegal: 'PJECALC',
+    repouso: 'PORTARIA',
   };
 }
 

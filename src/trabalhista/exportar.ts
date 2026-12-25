@@ -1,4 +1,5 @@
 import type { Resultado } from './resultado';
+import { CRITERIOS_REPOUSO } from './RepousoEscolha';
 import { FONTES } from './TaxaLegalEscolha';
 import type { CalculoTrabalhista } from './types';
 
@@ -19,6 +20,7 @@ export async function exportarExcel(calc: CalculoTrabalhista, r: Resultado): Pro
     ['Verba', 'Memória', 'Nominal', 'Corrigido', 'Juros', 'Total'],
     ...r.verbas.map((v) => [v.nome, v.memoria, v.nominal, v.corrigido, v.juros, v.total]),
     ['Total', `Atualizado até ${br(calc.contrato.liquidacao)}`, r.nominal, r.corrigido, r.juros, r.total],
+    ...(r.repouso ? [[], ['Repouso semanal desde 16/12/2026', CRITERIOS_REPOUSO[calc.repouso]]] : []),
     ...(r.divergencia
       ? [
           [],

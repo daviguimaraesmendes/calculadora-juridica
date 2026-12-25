@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculoExemplo, calculoVazio, novoPedido } from './padrao';
 import type { CalculoTrabalhista } from './types';
-import { apurarRescisorias, apurarVerbas, avos13, avosFerias, dataPrescricao, diasAviso, percentualMultaFgts, validar } from './verbas';
+import { apurarRescisorias, apurarVerbas, avos13, avosFerias, dataPrescricao, diasAviso, divisorEm, fatorDsr, percentualMultaFgts, validar } from './verbas';
 
 const base = (): CalculoTrabalhista => {
   const c = calculoVazio();
@@ -34,6 +34,52 @@ describe('verbas trabalhistas', () => {
     expect(he.ocorrencias).toHaveLength(36);
     expect(he.ocorrencias[0].devido).toBe(150); // 2.200 / 220 x 1,5 x 10
     expect(he.ocorrencias.find((o) => o.ym === '2022-03')?.devido).toBe(60);
+  });
+
+  describe('EC nº 141/2026', () => {
+    const contrato = (d: Partial<CalculoTrabalhista> = {}) => {
+      const c = { ...base(), ...d };
+      Object.assign(c.contrato, { demissao: '2028-01-31', ajuizamento: '2028-02-10', liquidacao: '2028-02-28', salarios: [{ desde: '2021-01', valor: 4200 }] });
+      c.pedidos = [novoPedido('HORAS_EXTRAS', { horas: 10 })];
+      return c;
+    };
+    const mes = (c: CalculoTrabalhista, i: number, ym: string) => apurarVerbas(c).verbas[i].ocorrencias.find((o) => o.ym === ym)!.devido;
+
+    it('troca o divisor nas duas datas e preserva o menor', () => {
+      const d = (divisor: number, data: string, ec141 = true) => divisorEm({ divisor, ec141 }, data);
+      expect([d(220, '2026-12-15'), d(220, '2026-12-16'), d(220, '2027-12-15'), d(220, '2027-12-16')]).toEqual([220, 210, 210, 200]);
+      expect([d(180, '2027-12-16'), d(200, '2026-12-16'), d(220, '2027-12-16', false)]).toEqual([180, 200, 220]);
+    });
+
+    it('calcula a hora extra em cada fase e divide o mês da mudança pelos dias', () => {
+      const c = contrato();
+      expect(mes(c, 0, '2026-11')).toBe(286.36); // 4.200 / 220 x 1,5 x 10
+      expect(mes(c, 0, '2026-12')).toBe(293.4); // 4.200 x 15 x (15/31/220 + 16/31/210)
+      expect(mes(c, 0, '2027-01')).toBe(300); // 4.200 / 210 x 15
+      expect(mes(c, 0, '2028-01')).toBe(315); // 4.200 / 200 x 15
+      expect(apurarVerbas(c).verbas[0].memoria).toContain('base ÷ 220, depois 210, depois 200');
+    });
+
+    it('oferece um sexto ou a contagem dos dois repousos', () => {
+      expect(mes(contrato({ repouso: 'PORTARIA' }), 1, '2027-01')).toBe(50); // 300 / 6
+      // 01/2027: 5 sábados, 5 domingos e 01/01 em uma sexta-feira; 20 dias úteis
+      expect(mes(contrato({ repouso: 'CALENDARIO' }), 1, '2027-01')).toBe(165); // 300 x 11/20
+      // 12/2026: até o dia 15, 2 domingos e 13 dias úteis; depois, 1/6; peso (15/31)/220 e (16/31)/210
+      expect(mes(contrato(), 1, '2026-12')).toBe(47.12);
+      expect(mes(contrato(), 1, '2026-11')).toBe(mes(contrato({ repouso: 'CALENDARIO' }), 1, '2026-11'));
+      expect(fatorDsr('2026-11-01', '2026-11-30')).toBeCloseTo(7 / 23, 10); // 5 domingos, 02 e 20; o dia 15 é domingo
+    });
+
+    it('só pede a escolha quando há repouso depois da mudança, e ela pode ser afastada', () => {
+      expect(apurarVerbas(contrato()).escolheRepouso).toBe(true);
+      const sem = contrato();
+      sem.contrato.ec141 = false;
+      expect(apurarVerbas(sem).escolheRepouso).toBe(false);
+      expect(mes(sem, 0, '2028-01')).toBe(286.36);
+      const antes = base();
+      antes.pedidos = [novoPedido('HORAS_EXTRAS', { horas: 10 })];
+      expect(apurarVerbas(antes).escolheRepouso).toBe(false);
+    });
   });
 
   it('não apura reflexo do intervalo, de natureza indenizatória', () => {

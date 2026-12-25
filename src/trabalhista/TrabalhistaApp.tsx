@@ -132,7 +132,7 @@ export const TrabalhistaApp: React.FC = () => {
             {calc.contrato.motivo === 'ATIVO' ? 'hoje' : formatDateBR(calc.contrato.demissao)}. Ajuizamento em {formatDateBR(calc.contrato.ajuizamento)}.
           </p>
         )}
-        {r && <ResultadoCard calc={adiado} r={r} imprimindo={imprimindo} onTaxaLegal={(taxaLegal) => mudar({ taxaLegal })} />}
+        {r && <ResultadoCard calc={adiado} r={r} imprimindo={imprimindo} onTaxaLegal={(taxaLegal) => mudar({ taxaLegal })} onRepouso={(repouso) => mudar({ repouso })} />}
 
         {pronto && (
           <section className="card no-print" aria-label="Exportar">

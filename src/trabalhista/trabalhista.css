@@ -11,6 +11,8 @@
 .trab-municipio > select:first-child { flex: 0 0 72px; width: 72px; }
 .trab-municipio > select:last-child { min-width: 0; }
 .trab-check { align-self: end; padding-bottom: 9px; }
+.trab-ec141 { grid-column: 1 / -1; }
+.trab-ec141 .field-hint { display: block; max-width: 90ch; }
 .trab-mais { margin-top: 14px; }
 .trab-mais > summary { cursor: pointer; font-weight: 600; color: var(--dm-accent-strong); }
 .trab-mais > :not(summary) { margin-top: 12px; }
