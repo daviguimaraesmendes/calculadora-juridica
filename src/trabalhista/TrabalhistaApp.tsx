@@ -1,15 +1,17 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Download, FileSpreadsheet, FolderOpen, Printer, RotateCcw, Sparkles } from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, FolderOpen, Printer, RotateCcw, Sparkles } from 'lucide-react';
 import { formatBRL, formatDateBR, todayISO } from '../utils/format';
 import type { Series } from './atualizacao';
 import { ContratoCard } from './ContratoCard';
+import { DocumentosPainel } from './DocumentosPainel';
 import { carregar, gravar, lerCopia } from './estado';
 import { baixar, exportarExcel } from './exportar';
 import { IaPainel } from './IaPainel';
 import { calculoExemplo, calculoVazio } from './padrao';
 import { PedidosCard } from './PedidosCard';
 import { gerarPjc } from './pjc';
+import { lerPjc } from './pjcLeitura';
 import { RescisaoCard } from './RescisaoCard';
 import { calcular } from './resultado';
 import { ResultadoCard } from './ResultadoCard';
@@ -22,6 +24,8 @@ export const TrabalhistaApp: React.FC = () => {
   const [series, setSeries] = useState<Series | null>(null);
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState<string[]>([]);
+  const [origemAviso, setOrigemAviso] = useState('');
+  const [documentos, setDocumentos] = useState(false);
   const [exportado, setExportado] = useState(false);
   const [ia, setIa] = useState(false);
   const [imprimindo, setImprimindo] = useState(false);
@@ -53,9 +57,10 @@ export const TrabalhistaApp: React.FC = () => {
     setExportado(false);
     setCalc((c) => ({ ...c, ...d }));
   };
-  const trocar = (novo: CalculoTrabalhista, avisos: string[] = []) => {
+  const trocar = (novo: CalculoTrabalhista, avisos: string[] = [], origem = '') => {
     setCalc(novo);
     setAviso(avisos);
+    setOrigemAviso(origem);
     setErro('');
     setExportado(false);
   };
@@ -84,14 +89,20 @@ export const TrabalhistaApp: React.FC = () => {
           </div>
           <div className="topbar-actions no-print">
             <button type="button" className="btn btn-primary" onClick={() => setIa(true)}><Sparkles size={15} /> Preencher com IA</button>
-            <button type="button" className="btn" onClick={() => arquivo.current?.click()}><FolderOpen size={15} /> Abrir cópia</button>
+            <button type="button" className="btn" onClick={() => setDocumentos(true)}><FileText size={15} /> Ler ponto ou contracheque</button>
+            <button type="button" className="btn" onClick={() => arquivo.current?.click()}><FolderOpen size={15} /> Abrir .PJC ou cópia</button>
             <button type="button" className="btn btn-ghost" onClick={() => podeTrocar() && trocar(calculoVazio())}><RotateCcw size={15} /> Novo</button>
-            <input ref={arquivo} type="file" accept=".json,application/json" hidden
+            <input ref={arquivo} type="file" accept=".pjc,.PJC,.json,application/json" hidden
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 e.target.value = '';
                 if (!f) return;
                 try {
+                  if (/\.pjc$/i.test(f.name)) {
+                    const { calc: lido, avisos } = await lerPjc(f);
+                    if (podeTrocar()) trocar(lido, avisos, `Confira o que veio de "${f.name}"`);
+                    return;
+                  }
                   const c = lerCopia(await f.text());
                   if (podeTrocar()) trocar(c);
                 } catch (x) {
@@ -106,7 +117,7 @@ export const TrabalhistaApp: React.FC = () => {
         {erro && <div className="notice-box trab-erro" role="alert">{erro}</div>}
         {aviso.length > 0 && (
           <div className="notice-box no-print">
-            <strong>A IA pediu conferência</strong>
+            <strong>{origemAviso}</strong>
             <ul className="trab-lista">{aviso.map((a, i) => <li key={i}>{a}</li>)}</ul>
             <button type="button" className="btn btn-sm" onClick={() => setAviso([])}>Já conferi</button>
           </div>
@@ -175,10 +186,17 @@ export const TrabalhistaApp: React.FC = () => {
           </p>
         </div>
       </footer>
+      {documentos && (
+        <DocumentosPainel calc={calc} onFechar={() => setDocumentos(false)}
+          onAplicar={(c) => {
+            trocar(c);
+            setDocumentos(false);
+          }} />
+      )}
       {ia && (
         <IaPainel calc={calc} onFechar={() => setIa(false)}
           onAplicar={(c, alertas) => {
-            trocar(c, alertas);
+            trocar(c, alertas, 'A IA pediu conferência');
             setIa(false);
           }} />
       )}
