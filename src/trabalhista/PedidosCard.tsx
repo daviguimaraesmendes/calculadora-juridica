@@ -20,6 +20,12 @@ interface Props {
 const POR_HORA: TipoPedido[] = ['HORAS_EXTRAS', 'INTERVALO', 'ADICIONAL_NOTURNO'];
 const POR_VALOR: TipoPedido[] = ['DIFERENCA_SALARIAL', 'MENSAL', 'UNICA'];
 
+/** Só os meses do pedido entram na conta. */
+const abatido = (p: Pedido, c: Contrato) => {
+  const de = (p.de || c.admissao).slice(0, 7);
+  const ate = (p.ate || (c.motivo === 'ATIVO' ? '' : c.demissao) || '9999').slice(0, 7);
+  return Object.fromEntries(Object.entries(p.pagoPorMes ?? {}).filter(([ym]) => ym >= de && ym <= ate));
+};
 const soma = (porMes: Record<string, number> = {}) => Object.values(porMes).reduce((t, v) => t + v, 0);
 
 export const PedidosCard: React.FC<Props> = ({ contrato, pedidos, fgts, onFgts, onChange }) => {
@@ -162,7 +168,8 @@ const PedidoForm: React.FC<FormProps> = ({ p, contrato: c, onChange, onRemove })
       </div>
       {p.pagoPorMes && (
         <p className="field-hint">
-          Abatidos {formatBRL(soma(p.pagoPorMes))} já pagos, lidos do contracheque.{' '}
+          Abatidos {formatBRL(soma(abatido(p, c)))} já pagos, lidos do contracheque.{' '}
+          {soma(p.pagoPorMes) - soma(abatido(p, c)) > 0.005 && 'Os meses fora do período do pedido não entram. '}
           <button type="button" className="trab-abrir" onClick={() => onChange({ pagoPorMes: undefined })}>Não abater</button>
         </p>
       )}
