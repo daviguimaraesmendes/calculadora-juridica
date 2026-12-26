@@ -115,9 +115,11 @@ export function agrupar(instantes: number[]): DiaPonto[] {
 const HORARIO = /(?<![\d:.,/+-])([01]?\d|2[0-3])[:h]([0-5]\d)(?::[0-5]\d)?(?![\d:])/g;
 const DATA_CHEIA = /(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?!\d)|(\d{4})-(\d{2})-(\d{2})/;
 const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-const CABECALHO = /^(entrada|sa[ií]da|(?:ent|sai)\.?\s*\d*\b|e ?\d|s ?\d|in[ií]cio|fim|retorno|volta|marca[cç]|batida)/i;
+const CABECALHO = /^(entrada|sa[ií]da|(?:ent|sai)\.?\s*\d*\b|e\.? ?\d|s\.? ?\d|in[ií]cio|fim|retorno|volta|marca[cç]|batida)/i;
 /** Horário previsto entre parênteses, como "DESC(00:00 - 23:59)", e saldo seguido de C, que não são marcações. */
 const PREVISTO = /\([^()]*\d:\d\d[^()]*\)|\d{1,3}:\d\dC\b/g;
+/** Falta com todas as marcações tracejadas; os horários que sobram na linha são totais. */
+const SEM_MARCACAO = /^(?:-{3,}\s*){2,}$/;
 const NAO_E_DIA = /emiss[aã]o|emitid|impress|gerad[oa]|admiss|assinatura|p[aá]gina/i;
 
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -178,7 +180,7 @@ function dataDaLinha(celulas: string[], periodo: Periodo | null): string | null 
     const [d, m] = [+curta[1], +curta[2]];
     return m === +periodo.ate.slice(5, 7) ? montarData(d, m, +periodo.ate.slice(0, 4)) : montarData(d, m, +periodo.de.slice(0, 4));
   }
-  const so = semAcento(inicio.toLowerCase()).match(/^(?:(?:seg|ter|qua|qui|sex|sab|dom)[a-z-]*\s+)?(\d{1,2})(?=\s|$)/);
+  const so = semAcento(inicio.toLowerCase()).match(/^(?:(?:seg|ter|qua|qui|sex|sab|dom)[a-z-]*\s+)?(\d{1,2})(?=\s|$|\s?-\s?(?:seg|ter|qua|qui|sex|sab|dom))/);
   if (!so) return null;
   const base = +so[1] >= +periodo.de.slice(8) ? periodo.de : periodo.ate;
   return montarData(+so[1], +base.slice(5, 7), +base.slice(0, 4));
@@ -203,6 +205,21 @@ export function sequencia(horarios: number[], maximo = 0): number[] {
     // Virada da meia-noite só com pausa curta ou trabalho noturno; total de horas não entra.
     if (Math.floor(t / 1440) > Math.floor(anterior / 1440) && (anterior % 1440 < 17 * 60 || t - anterior > 9 * 60)) break;
     out.push(t);
+  }
+  return out;
+}
+
+/**
+ * Quando todas as marcações do dia vêm juntas em uma célula, as células seguintes trazem totais (extras, previstas,
+ * trabalhadas). Só continua marcação o que ainda está em ordem crescente.
+ */
+function semTotais(porCelula: number[][], todos: number[]): number[] {
+  const i = porCelula.findIndex((c) => c.length >= 4);
+  if (i < 0 || porCelula.slice(0, i).some((c) => c.length)) return todos;
+  const out = [...porCelula[i]];
+  for (const h of porCelula.slice(i + 1).flat()) {
+    if (h <= out[out.length - 1]) break;
+    out.push(h);
   }
   return out;
 }
@@ -259,12 +276,13 @@ export function lerLinhas(linhas: Celula[][], maximo = 0): LeituraPonto {
     const semData = util.replace(DATA_CHEIA, ' ').replace(PREVISTO, ' ');
     // As posições das colunas só valem quando a linha está alinhada ao cabeçalho.
     const porColuna = !barras && colunas && colunas[colunas.length - 1] < celulas.length ? ler(colunas.map((i) => celulas[i]).join('  ').replace(PREVISTO, ' ')) : [];
-    const horarios = porColuna.length >= 2 ? porColuna : ler(semData);
+    const horarios = porColuna.length >= 2 ? porColuna : semTotais(util === texto ? celulas.map((c) => ler(c.replace(DATA_CHEIA, ' ').replace(PREVISTO, ' '))) : [], ler(semData));
     if (!data) {
       if (horarios.length >= 2 && /^\W*\d{1,2}(?!\d)/.test(texto)) ignoradas.push(texto.slice(0, 120));
       continue;
     }
-    if (horarios.length) porDia.set(data, juntarLinha(porDia.get(data) ?? [], { horarios, falta: /(?<!\S)\*(?!\S)/.test(semData) }));
+    // Folga impressa só com o total zerado: "06-DOM 00:00".
+    if (horarios.some((h) => h > 0) && !celulas.some((c) => SEM_MARCACAO.test(c))) porDia.set(data, juntarLinha(porDia.get(data) ?? [], { horarios, falta: /(?<!\S)\*(?!\S)/.test(semData) }));
   }
   // Uma marcação por linha é registro solto do relógio: agrupa pelas pausas.
   const listas = [...porDia.values()];

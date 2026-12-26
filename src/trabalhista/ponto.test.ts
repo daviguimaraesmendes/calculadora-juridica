@@ -47,6 +47,20 @@ describe('leitura de linhas', () => {
     const r = lerLinhas([['Cartão de ponto - Março de 2024'], ['Seg 04', '07:30', '11:30', '12:30', '17:00']]);
     expect(r.dias[0].data).toBe('2024-03-04');
   });
+  it('dia com a semana depois do hífen, folga zerada, falta tracejada e totais ao lado', () => {
+    const r = lerLinhas([
+      ['Período: 01/10/2024 a 31/10/2024'],
+      ['Dia', 'E.1', 'S.1', 'E.2', 'S.2', 'H.Extra', 'AT/SA', 'Prev. Trab.'],
+      ['06-DOM', '00:00', 'FOLGA'],
+      ['07-SEG', '----- ----- ----- -----', '09:00 00:00', 'FALTA'],
+      ['08-TER', '06:54 11:00 12:00 19:30', '02:00', '09:00 11:36'],
+      ['09-QUA', '06:54 11:00 12:00', '09:00 04:06', 'AUSÊNCIA DE BATIDA'],
+    ]);
+    expect(r.dias).toEqual([
+      { data: '2024-10-08', marcas: [414, 660, 720, 1170] },
+      { data: '2024-10-09', marcas: [414, 660, 720] },
+    ]);
+  });
   it('planilha com números de série e colunas identificadas', () => {
     const r = lerLinhas([['Data', 'Previsto', 'Entrada', 'Saída', 'Entrada', 'Saída', 'Total'], [45355, 0.375, 8 / 24, 0.5, 13 / 24, 18 / 24, 9 / 24]]);
     expect(r.dias).toEqual([{ data: '2024-03-04', marcas: [480, 720, 780, 1080] }]);

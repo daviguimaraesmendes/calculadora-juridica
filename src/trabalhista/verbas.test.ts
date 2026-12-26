@@ -107,4 +107,18 @@ describe('verbas trabalhistas', () => {
     expect(validar(calculoVazio()).length).toBeGreaterThan(0);
     expect(validar(base())).toEqual([]);
   });
+
+  it('dispensa o salário quando as verbas já vêm com valor e não há rescisórias', () => {
+    const c = base();
+    const semSalario = { ...c, contrato: { ...c.contrato, salarios: [] }, rescisorias: { ...c.rescisorias, ativo: false } };
+    expect(validar({ ...semSalario, pedidos: [novoPedido('MENSAL', { nome: 'Diferença', valorPorMes: { '2023-01': 100 } })] })).not.toContain('Informe o salário.');
+    expect(validar({ ...semSalario, pedidos: [novoPedido('HORAS_EXTRAS', { horas: 10 })] })).toContain('Informe o salário.');
+  });
+
+  it('calcula a multa do art. 477 sobre a remuneração, e não só sobre o salário-base', () => {
+    const c = base();
+    const com = { ...c, contrato: { ...c.contrato, mediaVariavel: 500 }, rescisorias: { ...c.rescisorias, ativo: true, incluir: { ...c.rescisorias.incluir, multa477: true } } };
+    const multa = apurarRescisorias(com).find((v) => v.chave === 'multa477')!;
+    expect(multa.valor).toBeCloseTo(c.contrato.salarios[c.contrato.salarios.length - 1].valor + 500, 2);
+  });
 });

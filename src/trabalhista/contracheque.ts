@@ -68,11 +68,12 @@ export function lerContracheque(celulas: Celula[][]): Contracheque | null {
     l.map((c) => (typeof c === 'number' ? c.toFixed(2).replace('.', ',') : typeof c === 'string' ? c : '')).join('  ').trim(),
   );
   const texto = linhas.join('\n');
-  let vencimentos = lerTotal(linhas, /total\s*(?:de|dos)?\s*(?:vencimentos|proventos|ganhos|cr[eé]ditos)|vencimentos\s*totais/i);
+  let vencimentos = lerTotal(linhas, /total\s*(?:de|dos)?\s*(?:vencimentos|proventos|vantagens|ganhos|cr[eé]ditos)|vencimentos\s*totais/i);
   let descontos = lerTotal(linhas, /total\s*(?:de|dos)?\s*(?:descontos|d[eé]bitos)|descontos\s*totais/i);
-  const liquido = lerTotal(linhas, /l[ií]quido(?:\s*a\s*receber)?|valor\s*l[ií]quido/i);
+  const liquido = lerTotal(linhas, /l[ií]quido(?:\s*a\s*receber)?|valor\s*l[ií]quido|total\s*(?:a\s*)?receber/i);
 
-  const rubricas: Rubrica[] = [];
+  const lidas: Rubrica[] = [];
+  const comCodigo: Rubrica[] = [];
   const vistas = new Set<string>();
   linhas.forEach((linha, i) => {
     const valores = [...linha.matchAll(DINHEIRO)];
@@ -106,15 +107,21 @@ export function lerContracheque(celulas: Celula[][]): Contracheque | null {
     const chave = `${linha.replace(/\s+/g, ' ')}`;
     if (vistas.has(chave)) return;
     vistas.add(chave);
-    const tipo = DESCONTO.test(sigla) && !VENCIMENTO.test(sigla) ? 'desconto' : 'vencimento';
+    // Contracheques públicos trazem o sinal depois do valor: "3.242,70 -"
+    const ultimo = valores[valores.length - 1];
+    const sinal = linha.slice(ultimo.index + ultimo[0].length).match(/^\s*([+-])\s*$/)?.[1];
+    const tipo = sinal ? (sinal === '-' ? 'desconto' : 'vencimento') : DESCONTO.test(sigla) && !VENCIMENTO.test(sigla) ? 'desconto' : 'vencimento';
     const referencia = valores.length > 1 ? valores[0][0] : (antes.match(/(\d+(?::\d{2})?)\s*(?:h|hs|d)?$/i)?.[1] ?? '');
-    rubricas.push({ nome: nome.slice(0, 60), referencia, valor, tipo });
+    lidas.push({ nome: nome.slice(0, 60), referencia, valor, tipo });
+    if (temCodigo) comCodigo.push(lidas[lidas.length - 1]);
   });
-  if (!rubricas.length) return null;
+  if (!lidas.length) return null;
 
-  const soma = somar(rubricas);
   const perto = (a: number, b: number | null) => b !== null && Math.abs(a - b) < 0.02;
-  const base = rubricas.find((r) => r.tipo === 'vencimento' && /^sal[aá]rio(?!.*(?:fam|matern|13|d[eé]cimo))|dias (?:trabalhados|normais)|horas normais|vencimento b[aá]sico|ordenado/i.test(r.nome));
+  const bate = (r: Rubrica[]) => perto(somar(r).vencimentos, vencimentos) && perto(somar(r).descontos, descontos);
+  // Valor do cabeçalho não tem código: sai quando só as rubricas com código somam os totais
+  const rubricas = !bate(lidas) && bate(comCodigo) ? comCodigo : lidas;
+  const base = rubricas.find((r) => r.tipo === 'vencimento' && /^sal[aá]rio(?!.*(?:fam|matern|13|d[eé]cimo))|dias (?:trabalhados|normais)|horas normais|vencimento b[aá]sico|^vencimento\/sal[aá]rio|ordenado/i.test(r.nome));
   return {
     competencia: lerCompetencia(texto),
     // O rótulo do rodapé: na linha da rubrica, o primeiro número é a quantidade de dias.
@@ -123,7 +130,7 @@ export function lerContracheque(celulas: Celula[][]): Contracheque | null {
     vencimentos,
     descontos,
     liquido,
-    confere: perto(soma.vencimentos, vencimentos) && perto(soma.descontos, descontos),
+    confere: bate(rubricas),
   };
 }
 

@@ -57,5 +57,16 @@ describe('contracheque', () => {
     expect(c).toMatchObject({ salarioBase: 3500, vencimentos: 3500, descontos: 337.5, confere: true });
     expect(c.rubricas).toHaveLength(2);
   });
+  it('contracheque público: sinal depois do valor e cabeçalho com valor', () => {
+    const c = lerContracheque([
+      ['MATRÍCULA', 'DATA REF'], ['000000-0', '11/2020'],
+      ['NOME DO SERVIDOR', 'VALOR PATRONAL'], ['PESSOA FICTICIA', '700,00'],
+      ['101', 'VENCIMENTO/SALARIO/PROVENTO', '5.000,00 +'], ['346', 'GRATIFICACAO POR TITULACAO', '500,00 +'],
+      ['662', 'REM MAXIMA', '300,00 -'], ['820', 'DESCONTO PREVIDENCIA', '700,00 -'],
+      ['TOTAL VANTAGENS', 'TOTAL DESCONTOS', 'TOTAL RECEBER'], ['5.500,00', '1.000,00', '4.500,00'],
+    ])!;
+    expect(c).toMatchObject({ competencia: '2020-11', salarioBase: 5000, vencimentos: 5500, descontos: 1000, liquido: 4500, confere: true });
+    expect(c.rubricas.map((r) => r.tipo)).toEqual(['vencimento', 'vencimento', 'desconto', 'desconto']);
+  });
   it('documento sem rubricas', () => expect(lerContracheque([['Relatório qualquer']])).toBeNull());
 });
