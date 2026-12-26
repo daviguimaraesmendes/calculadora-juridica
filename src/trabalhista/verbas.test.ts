@@ -36,6 +36,16 @@ describe('verbas trabalhistas', () => {
     expect(he.ocorrencias.find((o) => o.ym === '2022-03')?.devido).toBe(60);
   });
 
+  it('insalubridade acompanha o salário mínimo de cada ano', () => {
+    const c = base();
+    Object.assign(c.contrato, { demissao: '2027-02-28', ajuizamento: '2027-03-10', liquidacao: '2027-03-31' });
+    c.pedidos = [novoPedido('INSALUBRIDADE', { percentual: 20 })];
+    const { verbas, avisos } = apurarVerbas(c);
+    const mes = (ym: string) => verbas[0].ocorrencias.find((o) => o.ym === ym)?.devido;
+    expect([mes('2026-11'), mes('2027-01')]).toEqual([324.2, 348.6]);
+    expect(avisos.filter((a) => a.includes('salário mínimo'))).toEqual([]);
+  });
+
   describe('EC nº 141/2026', () => {
     const contrato = (d: Partial<CalculoTrabalhista> = {}) => {
       const c = { ...base(), ...d };
