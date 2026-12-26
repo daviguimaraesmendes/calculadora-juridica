@@ -18,6 +18,7 @@ export function lerCopia(texto: string): CalculoTrabalhista {
     fgtsSobreVerbas: j.fgtsSobreVerbas !== false,
     taxaLegal: j.taxaLegal === 'BCB' ? 'BCB' : 'PJECALC',
     repouso: j.repouso === 'CALENDARIO' ? 'CALENDARIO' : 'PORTARIA',
+    ...(j.fazendaPublica === true ? { fazendaPublica: true } : {}),
   };
 }
 

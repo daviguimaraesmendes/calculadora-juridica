@@ -19,13 +19,30 @@ export interface ImportSource {
 const SPREADSHEET_EXT = /\.(xlsx|xlsm|xls|ods|csv|tsv|txt)$/i;
 
 export function isSupportedImportFile(name: string): boolean {
-  return SPREADSHEET_EXT.test(name) || /\.pdf$/i.test(name);
+  return SPREADSHEET_EXT.test(name) || /\.(pdf|pjc)$/i.test(name);
 }
 
 export async function readImportFile(file: File): Promise<ImportSource> {
   if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') return readPdf(file);
+  if (/\.pjc$/i.test(file.name)) return readPjc(file);
   if (SPREADSHEET_EXT.test(file.name)) return readSpreadsheet(file);
-  throw new Error('Formato não suportado. Use .xlsx, .xls, .ods, .csv ou .pdf.');
+  throw new Error('Formato não suportado. Use .xlsx, .xls, .ods, .csv, .pdf ou .PJC.');
+}
+
+/** Verbas de um arquivo do PJe-Calc, uma linha por mês. */
+async function readPjc(file: File): Promise<ImportSource> {
+  const { lerPjc } = await import('../trabalhista/pjcLeitura');
+  const { parcelasDoPjc } = await import('../trabalhista/pjcPassagem');
+  const { calc } = await lerPjc(file);
+  const rows: Cell[][] = [['Vencimento', 'Valor', 'Verba'], ...parcelasDoPjc(calc).map((p) => [p.data.split('-').reverse().join('/'), p.valor, p.descricao])];
+  return {
+    kind: 'SPREADSHEET',
+    fileName: file.name,
+    tables: [{ name: 'Verbas', rows }],
+    warning:
+      `Cada verba entra com vencimento no dia 1º do mês seguinte ao da competência, como no PJe-Calc.${calc.contrato.ajuizamento ? ` O ajuizamento no arquivo é ${calc.contrato.ajuizamento.split('-').reverse().join('/')}.` : ''} ` +
+      `${calc.fazendaPublica ? 'O arquivo usa os critérios da Fazenda Pública: monte o regime na aba dos critérios.' : 'Os critérios de correção e juros do arquivo não são lidos.'}`,
+  };
 }
 
 async function readSpreadsheet(file: File): Promise<ImportSource> {
@@ -77,13 +94,19 @@ async function openPdf(file: File) {
 }
 
 /** Linhas de uma página, com as células separadas pelos espaços horizontais do PDF. */
-async function pageRows(page: { getTextContent: () => Promise<{ items: unknown[] }> }) {
+async function pageRows(page: {
+  getTextContent: () => Promise<{ items: unknown[] }>;
+  getViewport: (o: { scale: number }) => { transform: number[] };
+}) {
   const content = await page.getTextContent();
+  // Página girada: a posição precisa ser a da tela, e não a do arquivo
+  const [a, b, c, d, e, f] = page.getViewport({ scale: 1 }).transform;
   const items: PdfItem[] = [];
   let chars = 0;
   for (const it of content.items as Array<{ str?: string; transform?: number[]; width?: number }>) {
     if (!it.str || !it.transform || !it.str.trim()) continue;
-    items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0 });
+    const [px, py] = it.transform.slice(4);
+    items.push({ str: it.str, x: a * px + c * py + e, y: -(b * px + d * py + f), w: it.width || 0 });
     chars += it.str.length;
   }
   // Agrupa por linha (mesma coordenada vertical, com tolerância)

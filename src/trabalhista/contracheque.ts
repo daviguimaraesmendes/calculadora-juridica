@@ -41,16 +41,23 @@ function lerCompetencia(texto: string): string {
   const nome = t.match(new RegExp(`\\b(${MESES.join('|')})[a-z]*\\.?\\s*(?:de|/|-)?\\s*(20\\d{2})\\b`));
   if (nome) return `${nome[2]}-${String(MESES.indexOf(nome[1]) + 1).padStart(2, '0')}`;
   const numero = t.match(/(?<![\d/])(0?[1-9]|1[0-2])\/(20\d{2})(?![\d/])/);
-  return numero ? `${numero[2]}-${numero[1].padStart(2, '0')}` : '';
+  if (numero) return `${numero[2]}-${numero[1].padStart(2, '0')}`;
+  // "032026", sem barra, só vale perto do rótulo.
+  const junto = t.match(/(?:mes\s*\/?\s*ano|competencia|referencia)[^\n]*(?:\n[^\n]*)?/)?.[0].match(/(?<!\d)(0[1-9]|1[0-2])(20\d{2})(?!\d)/);
+  return junto ? `${junto[2]}-${junto[1]}` : '';
 }
 
-/** Valor ao lado do rótulo ou, quando os rótulos vêm em cabeçalho, na mesma posição da linha seguinte. */
+/** Valor ao lado do rótulo ou, quando a linha só tem rótulos, na mesma posição da linha seguinte. */
 function lerTotal(linhas: string[], rotulo: RegExp): number | null {
   for (let i = 0; i < linhas.length; i++) {
     const m = linhas[i].match(rotulo);
     if (!m) continue;
     const depois = linhas[i].slice(m.index! + m[0].length).match(DINHEIRO);
     if (depois) return Math.abs(valorDe(depois[0]));
+    const rotulos = linhas[i].split(/\s{2,}/);
+    const abaixo = (linhas[i + 1] ?? '').split(/\s{2,}/);
+    const valor = abaixo[rotulos.findIndex((r) => rotulo.test(r))]?.match(/^-?\d{1,3}(?:\.\d{3})*,\d{2}$/);
+    if (rotulos.length > 1 && rotulos.length === abaixo.length && valor) return Math.abs(valorDe(valor[0]));
   }
   return null;
 }

@@ -41,34 +41,46 @@ async function lerPlanilha(arquivo: File): Promise<Celula[][][]> {
   );
 }
 
-interface Trecho {
+/** Texto do PDF com a posição na página como aparece na tela. O y cresce para cima. */
+export interface Trecho {
   texto: string;
   x: number;
   y: number;
   largura: number;
 }
 
-async function lerPdf(arquivo: File): Promise<Celula[][][]> {
+const lerPdf = async (arquivo: File): Promise<Celula[][][]> => (await lerTrechos(arquivo)).map(emLinhas);
+
+/** Trechos de texto de cada página do PDF. */
+export async function lerTrechos(arquivo: File): Promise<Trecho[][]> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await arquivo.arrayBuffer()), isEvalSupported: false }).promise;
-  const paginas: Celula[][][] = [];
+  const paginas: Trecho[][] = [];
   let caracteres = 0;
   for (let n = 1; n <= doc.numPages; n++) {
-    const conteudo = await (await doc.getPage(n)).getTextContent();
+    const pagina = await doc.getPage(n);
+    const conteudo = await pagina.getTextContent();
+    const giro = pagina.getViewport({ scale: 1 }).transform;
     const trechos: Trecho[] = [];
     for (const item of conteudo.items) {
       if (!('str' in item) || !item.str.trim()) continue;
-      trechos.push({ texto: item.str, x: item.transform[4], y: item.transform[5], largura: item.width });
+      trechos.push({ texto: item.str, ...posicao(item.transform, giro), largura: item.width });
       caracteres += item.str.length;
     }
-    paginas.push(emLinhas(trechos));
+    paginas.push(trechos);
   }
   await doc.destroy();
   if (caracteres < 20) {
     throw new Error('Este PDF é uma imagem digitalizada, sem texto para ler. Peça o arquivo original ou use a opção de colar as marcações.');
   }
   return paginas;
+}
+
+/** Aplica a rotação da página à posição do trecho. */
+export function posicao(item: number[], giro: number[]): { x: number; y: number } {
+  const [, , , , e, f] = item;
+  return { x: giro[0] * e + giro[2] * f + giro[4], y: -(giro[1] * e + giro[3] * f + giro[5]) };
 }
 
 /** Junta os trechos da mesma altura e separa as células pelos espaços entre eles. */

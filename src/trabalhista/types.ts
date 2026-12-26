@@ -120,6 +120,8 @@ export interface CalculoTrabalhista {
   fgtsSobreVerbas: boolean;
   taxaLegal: FonteTaxaLegal;
   repouso: CriterioRepouso;
+  /** O .PJC de origem usa os critérios da Fazenda Pública, que esta página não aplica */
+  fazendaPublica?: boolean;
 }
 
 /** Característica da verba no PJe-Calc */

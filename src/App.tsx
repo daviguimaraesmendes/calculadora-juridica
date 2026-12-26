@@ -35,6 +35,7 @@ import { ReportTab } from './components/ReportTab';
 import { CloudIndicesModal } from './components/CloudIndicesModal';
 import { FeeHighlightPanel } from './components/FeeHighlightPanel';
 import { StartScreen } from './components/StartScreen';
+import { creditoDoPjc, haPjcParaCreditos, retirarParaCreditos } from './trabalhista/pjcPassagem';
 import { AiWizard } from './components/AiWizard';
 
 const STORAGE_KEY = 'calculadora_juridica_state_v1';
@@ -44,6 +45,7 @@ const START_SEEN_KEY = 'calc_jur_start_seen';
 
 /** A tela de entrada aparece uma vez por sessão, salvo quando se abre um cálculo pelo link. */
 function shouldShowStart(): boolean {
+  if (haPjcParaCreditos(sessionStorage)) return false;
   if (/[#&]c=/.test(window.location.hash)) return false;
   try {
     return sessionStorage.getItem(START_SEEN_KEY) !== '1';
@@ -105,6 +107,21 @@ export default function App() {
     }
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
+
+  // Verbas de um .PJC contra a Fazenda Pública, vindas da página do cálculo trabalhista
+  useEffect(() => {
+    const pjc = retirarParaCreditos(sessionStorage);
+    if (!pjc) return;
+    if (state.parcels.length > 0 && !window.confirm('Abrir as verbas do .PJC? O cálculo de créditos que está neste navegador será substituído.')) return;
+    const novo = creditoDoPjc(pjc);
+    setState(novo);
+    setActiveTab('REGIMES');
+    setCloudMsg(
+      `${novo.parcels.length} parcelas trazidas do .PJC, no regime “${novo.regimes[0].name}”. ` +
+        'O ente devedor foi suposto pelo nome da parte. Confira o critério e a expedição do requisitório nesta aba. INSS, imposto de renda e honorários não vieram.'
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
