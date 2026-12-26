@@ -142,6 +142,10 @@ interface Janela {
   ate: string;
 }
 
+/** As verbas trazidas de um .PJC já têm valor; as demais e as rescisórias partem do salário. */
+const precisaDoSalario = (calc: CalculoTrabalhista) =>
+  !calc.pedidos.length || (calc.contrato.motivo !== 'ATIVO' && calc.rescisorias.ativo) || calc.pedidos.some((p) => !p.valorPorMes);
+
 export function validar(calc: CalculoTrabalhista): string[] {
   const c = calc.contrato;
   const e: string[] = [];
@@ -149,7 +153,7 @@ export function validar(calc: CalculoTrabalhista): string[] {
   if (c.motivo !== 'ATIVO' && !c.demissao) e.push('Informe a data de saída ou marque o contrato como ativo.');
   if (!c.ajuizamento) e.push('Informe a data de ajuizamento.');
   if (!c.liquidacao) e.push('Informe a data da liquidação.');
-  if (!c.salarios.some((s) => s.valor > 0)) e.push('Informe o salário.');
+  if (precisaDoSalario(calc) && !c.salarios.some((s) => s.valor > 0)) e.push('Informe o salário.');
   if (e.length) return e;
   if (c.motivo !== 'ATIVO' && c.demissao < c.admissao) e.push('A data de saída é anterior à admissão.');
   if (c.ajuizamento < c.admissao) e.push('O ajuizamento é anterior à admissão.');
@@ -605,6 +609,6 @@ export function apurarRescisorias(calc: CalculoTrabalhista): VerbaRescisoria[] {
 
   const base467 = lista.reduce((t, v) => t + Math.max(0, v.valor - (r.pago[v.chave] ?? 0)), 0);
   por('multa467', 'Multa do art. 467 da CLT', 2210, base467 / 2, '50% das verbas rescisórias não pagas; exige parcela incontroversa', false);
-  por('multa477', 'Multa do art. 477 da CLT', 2212, salario, 'Um salário, por atraso no acerto', false);
+  por('multa477', 'Multa do art. 477 da CLT', 2212, remuneracao, 'Uma remuneração mensal, com as parcelas salariais (TST, Tema 142), por atraso no acerto', false);
   return lista;
 }

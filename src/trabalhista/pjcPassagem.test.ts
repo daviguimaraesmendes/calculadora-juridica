@@ -14,6 +14,18 @@ const arquivo = (juros: string) =>
     ),
   ).calc;
 
+it('respeita a opção de zerar o mês pago a maior', () => {
+  const ler = (zera: boolean) =>
+    interpretarPjc(
+      lerXml(
+        `<Calculo><verbas><Set><Informada><nome>DIFERENÇA</nome><ativo>true</ativo><ordem>1</ordem><zeraValorNegativo>${zera}</zeraValorNegativo><caracteristica>COMUM</caracteristica>` +
+          `<ocorrencias><Set>${ocorrencia(Date.UTC(2021, 11, 1, 3), 100)}${ocorrencia(Date.UTC(2022, 0, 1, 3), 200).replace('<pago>0', '<pago>250')}</Set></ocorrencias></Informada></Set></verbas></Calculo>`,
+      ),
+    ).calc.pedidos[0].valorPorMes;
+  expect(ler(true)).toEqual({ '2021-12': 100 });
+  expect(ler(false)).toEqual({ '2021-12': 100, '2022-01': -50 });
+});
+
 describe('.PJC contra a Fazenda Pública', () => {
   const calc = arquivo('FAZENDA_PUBLICA');
   it('reconhece o critério do arquivo', () => {

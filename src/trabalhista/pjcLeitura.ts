@@ -92,10 +92,13 @@ export function interpretarPjc(raiz: No): LeituraPjc {
   for (const v of ordenadas) {
     if (texto(v, 'ativo') === 'false') continue;
     const valorPorMes: Record<string, number> = {};
+    // Opção da verba no PJe-Calc: mês pago a maior vale zero e não reduz os demais
+    const zeraNegativo = texto(v, 'zeraValorNegativo') === 'true';
     for (const o of filho(v, 'ocorrencias')!.filhos.flatMap((l) => l.filhos)) {
       if (o.nome !== 'OcorrenciaDeVerba' || texto(o, 'ativo') === 'false') continue;
       const ym = data(o, 'dataInicial').slice(0, 7);
-      const diferenca = numero(o, 'devido') - numero(o, 'pago');
+      const bruta = numero(o, 'devido') - numero(o, 'pago');
+      const diferenca = zeraNegativo ? Math.max(0, bruta) : bruta;
       if (ym && diferenca) valorPorMes[ym] = Math.round(((valorPorMes[ym] ?? 0) + diferenca) * 100) / 100;
     }
     if (!Object.keys(valorPorMes).length) continue;

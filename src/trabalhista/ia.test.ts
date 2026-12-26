@@ -8,7 +8,7 @@ const resposta = JSON.stringify({
     reclamante: 'Fulano', municipio: 'Fortaleza', uf: 'CE', admissao: '2021-03-01', demissao: '2024-02-10', motivo: 'SEM_JUSTA_CAUSA',
     salarios: [{ desde: '2021-03', valor: 2000 }, { desde: '2023-03', valor: 2300 }],
   },
-  rescisorias: { parcelas: ['aviso', 'feriasVencidas', 'inexistente'], periodosVencidos: null },
+  rescisorias: { parcelas: ['aviso', 'feriasVencidas', 'inexistente'], periodosVencidos: null, pagas: [{ parcela: 'aviso', valor: 1500 }, { parcela: 'saldo', valor: 900 }] },
   pedidos: [
     { tipo: 'HORAS_EXTRAS', nome: 'Horas extras 50%', horas: 7, unidade: 'SEMANA', percentual: 50, pagina: 3, trecho: 'defiro 7 horas' },
     { tipo: 'HORAS_EXTRAS', nome: 'Domingos', horas: null, percentual: 100 },
@@ -25,6 +25,8 @@ describe('leitura por IA', () => {
     const novo = aplicarLeitura(calculoVazio(), l, new Set(l.itens.map((i) => i.chave)));
     expect(novo.pedidos.map((p) => p.horas)).toEqual([30, 0]);
     expect(novo.contrato.salarios).toHaveLength(2);
+    // Parcela que não foi pedida não entra como paga
+    expect(novo.rescisorias.pago).toEqual({ aviso: 1500 });
     expect(novo.rescisorias.incluir).toMatchObject({ aviso: true, feriasVencidas: true, decimo: false });
     expect(l.itens.find((i) => i.chave === 'admissao')?.fonte).toEqual({ pagina: 2, trecho: 'admitido em 01/03/2021' });
   });
