@@ -120,13 +120,14 @@ export function autoSelectPages(pages: PageInfo[], smallLimit = 30): Set<number>
   return out;
 }
 
-/** Oculta CPF, CNPJ, e-mails e telefones antes do envio. */
+/** Oculta CPF, CNPJ, PIS, e-mails e telefones antes do envio. */
 export function maskPersonalData(text: string): string {
   return text
     .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, '[CNPJ]')
     // CNPJ alfanumérico (IN RFB nº 2.229/2024)
     .replace(/\b[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}\/[0-9A-Z]{4}-\d{2}\b/gi, '[CNPJ]')
-    .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '[CPF]')
+    .replace(/\b\d{3}\.\d{5}\.\d{2}-?\d\b/g, '[PIS]')
+    .replace(/\b\d{3}\.?\d{3}\.?\d{3}[-.]?\d{2}\b/g, '[CPF]')
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[E-MAIL]')
     .replace(/\(\d{2}\)\s?9?\d{4}-?\d{4}\b|\b9\d{4}-\d{4}\b/g, '[TELEFONE]');
 }
@@ -340,7 +341,7 @@ REGRAS
 1. Não calcule nada: não atualize valores, não some juros, não aplique índices. Extraia somente os dados.
 2. Não invente. Se um dado não constar do documento, use null (ou lista vazia) e registre em "alertas".
 3. Datas no formato AAAA-MM-DD. Valores numéricos com ponto decimal e sem separador de milhar (ex.: 2179.98).
-4. Parcelas: valores NOMINAIS (originais, na data de cada uma), nunca os atualizados. Se houver planilha de cálculo, use os valores originais de cada linha. Se a condenação for valor único (ex.: dano moral), lance uma parcela com a data do evento ou do arbitramento, conforme a decisão.
+4. Parcelas: valores NOMINAIS (originais, na data de cada uma), nunca os atualizados. Se houver planilha de cálculo (Projef Web, PJe-Calc, planilha da contadoria), use a coluna do valor original ou da diferença devida de cada mês, uma parcela por linha, e nunca as colunas de valor corrigido, juros ou total. Se a condenação for valor único (ex.: dano moral), lance uma parcela com a data do evento ou do arbitramento, conforme a decisão.
 5. Pagamentos parciais, depósitos e valores levantados: categoria ABATIMENTO, com o valor positivo.
 6. Custas e despesas a ressarcir: CUSTAS_RESSARCIMENTO.
 7. termoInicialJuros: o marco inicial dos juros fixado na decisão para aquela parcela (PARCEL_DATE = desde cada vencimento/evento; CITACAO; AJUIZAMENTO; TRANSITO; CUSTOM com dataInicialJuros). null se a decisão não disser.
@@ -353,7 +354,8 @@ REGRAS
    - "dataExpedicao": a data em que o precatório ou a RPV foi efetivamente expedido (a do ofício requisitório). A decisão que homologa os cálculos ou manda expedir não serve. null se não houver requisitório expedido no documento;
    - "requisitorio": PRECATORIO ou RPV (requisição de pequeno valor), conforme o requisitório expedido; null se não houver ou se o documento não disser;
    - "criterioPrevio": só se a decisão fixar o critério entre a EC 136/2025 e a expedição: SELIC (SELIC mantida), LEGISLACAO (IPCA-E + poupança) ou EC136 (IPCA + 2% a.a.). Senão, null.
-13. Responda APENAS com o JSON, sem texto antes ou depois e sem blocos de código.
+13. "honorarios": só os que o devedor paga, fixados na decisão ou previstos no art. 523, § 1º, do CPC. Honorários contratuais destacados do crédito do autor não entram: registre em "alertas".
+14. Responda APENAS com o JSON, sem texto antes ou depois e sem blocos de código.
 
 REGIMES DISPONÍVEIS (presetId)
 ${presets}

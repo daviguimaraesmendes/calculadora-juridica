@@ -405,7 +405,7 @@ export const AiWizard: React.FC<Props> = ({ currentState, currentSaved, onApply,
                 <label className="checkbox-row" style={{ marginTop: 10 }}>
                   <input type="checkbox" checked={mask} onChange={(e) => setMask(e.target.checked)} />
                   <span>
-                    Ocultar CPF, CNPJ, e-mails e telefones antes de enviar (os documentos das partes ficam em branco e
+                    Ocultar CPF, CNPJ, PIS, e-mails e telefones antes de enviar (os documentos das partes ficam em branco e
                     você preenche depois)
                   </span>
                 </label>

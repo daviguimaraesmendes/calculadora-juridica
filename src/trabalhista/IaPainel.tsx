@@ -176,7 +176,7 @@ export const IaPainel: React.FC<Props> = ({ calc, onAplicar, onFechar }) => {
               {paginas.length > 0 && !semTexto && <span>{selecionadas.size} de {paginas.length} páginas serão lidas</span>}
               <label className="checkbox-row">
                 <input type="checkbox" checked={ocultar} onChange={(e) => setOcultar(e.target.checked)} />
-                Ocultar CPF, CNPJ, e-mail e telefone
+                Ocultar CPF, CNPJ, PIS, e-mail e telefone
               </label>
             </div>
             {paginas.length > 1 && !semTexto && (

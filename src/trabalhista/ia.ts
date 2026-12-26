@@ -63,7 +63,8 @@ const FORMATO = `{
     "avisoIndenizado": true, "divisor": 220,
     "salarios": [{ "desde": "AAAA-MM", "valor": 0.0 }]
   },
-  "rescisorias": { "parcelas": ["${IDS_RESCISORIAS.join('", "')}"], "periodosVencidos": 0, "periodosEmDobro": 0, "saldoFgts": null, "pagina": 1, "trecho": "..." },
+  "rescisorias": { "parcelas": ["${IDS_RESCISORIAS.join('", "')}"], "periodosVencidos": 0, "periodosEmDobro": 0, "saldoFgts": null,
+    "pagas": [{ "parcela": "saldo", "valor": 0.0 }], "pagina": 1, "trecho": "..." },
   "pedidos": [
     { "tipo": "${TIPOS_IA.join(' | ')}", "nome": "...", "de": "AAAA-MM-DD", "ate": "AAAA-MM-DD",
       "horas": null, "unidade": "MES | SEMANA | DIA", "diasPorSemana": null, "percentual": null, "valor": null,
@@ -93,8 +94,11 @@ REGRAS
 8. "valor": em DIFERENCA_SALARIAL e MENSAL, a quantia por mês; em UNICA, o valor total, com a data do vencimento em "de".
 9. Não crie pedidos separados para reflexos em 13º, férias, aviso, repouso semanal e FGTS: use "reflexos": true.
 10. "rescisorias.parcelas": só as devidas. Dano moral e honorários não entram: registre em "alertas".
-11. Em cada dado, informe "pagina" e um "trecho" literal de até 200 caracteres. Em "fontes", faça isso para os campos do contrato.
-12. Responda só com o JSON.
+11. TRCT: admissão no campo 24, saída no campo 26, forma de saída no campo 22. O campo 23 é a remuneração do mês anterior, com adicionais: não o trate como salário-base. Em "rescisorias.pagas", informe os valores do acerto que o documento mostra como pagos: saldo (campo 50), aviso (69), decimo (63 e 70), feriasProporcionais (65 e 71, com o terço do campo 68) e feriasVencidas (66, com o terço). Se o TRCT não provar o pagamento, avise em "alertas".
+12. Carteira de Trabalho Digital: a "data da projeção do aviso prévio" não é a saída, e a "última remuneração informada" pode ser de mês incompleto. O histórico de salários está nas anotações "Salário alterado para". Havendo mais de um contrato, use o da empresa reclamada ou, se não souber qual é, o mais recente, e avise em "alertas".
+13. Contracheque: "salarios" recebe só o salário-base ou contratual, sem horas extras, adicionais e gratificações.
+14. Em cada dado, informe "pagina" e um "trecho" literal de até 200 caracteres. Em "fontes", faça isso para os campos do contrato.
+15. Responda só com o JSON.
 
 FORMATO
 ${FORMATO}${pdfAnexado ? '' : `\n\n<documento>\n${documento}\n</documento>`}`;
@@ -118,7 +122,9 @@ export function esquemaGemini(): Record<string, unknown> {
     }),
     rescisorias: obj({
       parcelas: { type: 'ARRAY', items: { type: 'STRING', enum: IDS_RESCISORIAS } },
-      periodosVencidos: n, periodosEmDobro: n, saldoFgts: n, ...fonte,
+      periodosVencidos: n, periodosEmDobro: n, saldoFgts: n,
+      pagas: { type: 'ARRAY', items: obj({ parcela: { type: 'STRING', enum: IDS_RESCISORIAS }, valor: n }) },
+      ...fonte,
     }),
     pedidos: {
       type: 'ARRAY',
@@ -194,10 +200,14 @@ export function lerResposta(resposta: string): LeituraIa {
     const vencidos = numero(r.periodosVencidos) ?? 0;
     const dobro = numero(r.periodosEmDobro) ?? 0;
     const saldo = numero(r.saldoFgts) ?? 0;
+    const pagas = listaDe(r.pagas)
+      .filter((p) => parcelas.includes(p?.parcela))
+      .map((p) => ({ id: p.parcela as RescisoriaId, valor: numero(p.valor) ?? 0 }))
+      .filter((p) => p.valor > 0);
     itens.push({
       chave: 'rescisorias',
       rotulo: 'Verbas rescisórias',
-      valor: parcelas.map((p) => RESCISORIAS[p]).join('; '),
+      valor: parcelas.map((p) => RESCISORIAS[p]).join('; ') + (pagas.length ? `. Já pago: ${pagas.map((p) => `${RESCISORIAS[p.id]}, ${reais(p.valor)}`).join('; ')}` : ''),
       fonte: fonteDe(r),
       aplicar: (x) => {
         x.rescisorias = {
@@ -207,6 +217,7 @@ export function lerResposta(resposta: string): LeituraIa {
           periodosVencidos: Math.round(vencidos),
           periodosEmDobro: Math.round(dobro),
           saldoFgts: saldo,
+          pago: Object.fromEntries(pagas.map((p) => [p.id, p.valor])),
         };
       },
     });
