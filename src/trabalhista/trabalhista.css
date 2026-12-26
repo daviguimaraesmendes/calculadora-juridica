@@ -54,6 +54,17 @@
 .trab-paginas { display: flex; flex-wrap: wrap; gap: 6px 16px; max-height: 160px; overflow: auto; }
 .trab-texto { display: block; width: 100%; margin-bottom: 12px; padding: 9px 11px; border: 1px solid var(--dm-line); border-radius: 7px; background: var(--dm-paper); font-size: 12px; }
 .trab-oculto { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.trab-soltar { position: relative; display: grid; justify-items: center; gap: 4px; padding: 20px; border: 2px dashed var(--dm-line); border-radius: 10px; background: var(--dm-paper-tint); text-align: center; cursor: pointer; }
+.trab-soltar:hover, .trab-soltar:focus-within { border-color: var(--dm-accent); }
+.trab-soltar input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.trab-soltar + .trab-erro { margin-top: 12px; }
+.trab-marcacoes { display: block; width: 100%; margin-bottom: 8px; padding: 9px 11px; border: 1px solid var(--dm-line); border-radius: 7px; background: var(--dm-paper); font-family: inherit; }
+.trab-criterio { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 320px); align-items: center; gap: 6px 14px; margin: 14px 0; font-weight: 600; }
+.trab-criterio select, .trab-criterio input { min-width: 0; padding: 8px 10px; border: 1px solid var(--dm-line); border-radius: 7px; background: var(--dm-paper); font: inherit; font-weight: 400; }
+.trab-dias { max-height: 320px; margin-top: 14px; overflow: auto; }
+.trab-importadas { margin: 8px 0 0; padding: 0; list-style: none; }
+.trab-importadas li { display: flex; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid var(--dm-line); }
+.trab-importadas li > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .trab-barra { position: sticky; bottom: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; padding: 10px 24px; border-top: 1px solid var(--dm-line); background: var(--dm-paper); }
 .trab-barra strong { font-size: 18px; color: var(--dm-accent-strong); font-variant-numeric: tabular-nums; }
 .trab .spin { animation: trab-gira 1s linear infinite; }
@@ -66,6 +77,7 @@
 }
 @media (max-width: 640px) {
   .trab-barra { justify-content: space-between; padding: 10px 16px; }
+  .trab-criterio { grid-template-columns: 1fr; }
   .trab-meses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media print {

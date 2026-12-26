@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { NumberField } from '../components/NumberField';
-import { formatYMBR } from '../utils/format';
+import { formatBRL, formatYMBR } from '../utils/format';
 import { Campo, CampoData } from './Campo';
 import { maior, menor, meses, ymDe } from './datas';
 import { SEMANAS_NO_MES } from './ia';
@@ -20,31 +20,59 @@ interface Props {
 const POR_HORA: TipoPedido[] = ['HORAS_EXTRAS', 'INTERVALO', 'ADICIONAL_NOTURNO'];
 const POR_VALOR: TipoPedido[] = ['DIFERENCA_SALARIAL', 'MENSAL', 'UNICA'];
 
-export const PedidosCard: React.FC<Props> = ({ contrato, pedidos, fgts, onFgts, onChange }) => (
-  <section className="card" aria-label="Verbas do contrato">
-    <h2 className="card-title">2. Verbas do período trabalhado</h2>
-    <div className="trab-chips">
-      {(Object.keys(TIPOS) as TipoPedido[]).map((t) => (
-        <button key={t} type="button" className="btn btn-sm" onClick={() => onChange([...pedidos, novoPedido(t)])}>
-          <Plus size={13} /> {TIPOS[t].nome}
-        </button>
+/** Só os meses do pedido entram na conta. */
+const abatido = (p: Pedido, c: Contrato) => {
+  const de = (p.de || c.admissao).slice(0, 7);
+  const ate = (p.ate || (c.motivo === 'ATIVO' ? '' : c.demissao) || '9999').slice(0, 7);
+  return Object.fromEntries(Object.entries(p.pagoPorMes ?? {}).filter(([ym]) => ym >= de && ym <= ate));
+};
+const soma = (porMes: Record<string, number> = {}) => Object.values(porMes).reduce((t, v) => t + v, 0);
+
+export const PedidosCard: React.FC<Props> = ({ contrato, pedidos, fgts, onFgts, onChange }) => {
+  const importadas = pedidos.filter((p) => p.valorPorMes);
+  return (
+    <section className="card" aria-label="Verbas do contrato">
+      <h2 className="card-title">2. Verbas do período trabalhado</h2>
+      <div className="trab-chips">
+        {(Object.keys(TIPOS) as TipoPedido[]).map((t) => (
+          <button key={t} type="button" className="btn btn-sm" onClick={() => onChange([...pedidos, novoPedido(t)])}>
+            <Plus size={13} /> {TIPOS[t].nome}
+          </button>
+        ))}
+      </div>
+      {importadas.length > 0 && (
+        <div className="trab-pedido">
+          <strong>Verbas do arquivo .PJC</strong>
+          <p className="field-hint">Valores mensais prontos, sem novos reflexos. Remova as que não quiser cobrar.</p>
+          <ul className="trab-importadas">
+            {importadas.map((p) => (
+              <li key={p.id}>
+                <span>{p.nome}</span>
+                <span className="num">{formatBRL(soma(p.valorPorMes))}</span>
+                <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remover ${p.nome}`} onClick={() => onChange(pedidos.filter((x) => x.id !== p.id))}>
+                  <Trash2 size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {pedidos.filter((p) => !p.valorPorMes).map((p) => (
+        <PedidoForm
+          key={p.id}
+          p={p}
+          contrato={contrato}
+          onChange={(d) => onChange(pedidos.map((x) => (x.id === p.id ? { ...x, ...d } : x)))}
+          onRemove={() => onChange(pedidos.filter((x) => x.id !== p.id))}
+        />
       ))}
-    </div>
-    {pedidos.map((p) => (
-      <PedidoForm
-        key={p.id}
-        p={p}
-        contrato={contrato}
-        onChange={(d) => onChange(pedidos.map((x) => (x.id === p.id ? { ...x, ...d } : x)))}
-        onRemove={() => onChange(pedidos.filter((x) => x.id !== p.id))}
-      />
-    ))}
-    <label className="checkbox-row">
-      <input type="checkbox" checked={fgts} onChange={(e) => onFgts(e.target.checked)} />
-      Calcular FGTS (e a multa, se couber) sobre as verbas salariais
-    </label>
-  </section>
-);
+      <label className="checkbox-row">
+        <input type="checkbox" checked={fgts} onChange={(e) => onFgts(e.target.checked)} />
+        Calcular FGTS (e a multa, se couber) sobre as verbas salariais
+      </label>
+    </section>
+  );
+};
 
 interface FormProps {
   p: Pedido;
@@ -138,6 +166,13 @@ const PedidoForm: React.FC<FormProps> = ({ p, contrato: c, onChange, onRemove })
           </label>
         )}
       </div>
+      {p.pagoPorMes && (
+        <p className="field-hint">
+          Abatidos {formatBRL(soma(abatido(p, c)))} já pagos, lidos do contracheque.{' '}
+          {soma(p.pagoPorMes) - soma(abatido(p, c)) > 0.005 && 'Os meses fora do período do pedido não entram. '}
+          <button type="button" className="trab-abrir" onClick={() => onChange({ pagoPorMes: undefined })}>Não abater</button>
+        </p>
+      )}
       {porHora && <HorasPorMes p={p} c={c} onChange={onChange} />}
     </div>
   );

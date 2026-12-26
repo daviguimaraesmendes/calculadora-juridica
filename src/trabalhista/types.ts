@@ -73,6 +73,13 @@ export interface Pedido {
   integraHora: boolean;
   /** Parcela única: natureza salarial, para INSS e IR */
   salarial: boolean;
+  /** Já pago em cada mês, lido do contracheque; reduz a parcela e os reflexos */
+  pagoPorMes?: Record<string, number>;
+  /** Valor de cada mês, no lugar do valor geral: verba trazida de um arquivo .PJC */
+  valorPorMes?: Record<string, number>;
+  /** Verba trazida de um .PJC: assunto e característica do arquivo de origem */
+  assunto?: number;
+  caracteristica?: Caracteristica;
 }
 
 export type RescisoriaId =

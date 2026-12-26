@@ -270,6 +270,24 @@ export function apurarVerbas(calc: CalculoTrabalhista): ResultadoVerbas {
       }
       continue;
     }
+    if (p.valorPorMes) {
+      const oc = incluir(
+        {
+          ...base,
+          assunto: p.assunto ?? base.assunto,
+          caracteristica: p.caracteristica ?? base.caracteristica,
+          nome: p.nome,
+          memoria: 'Valores mensais do arquivo .PJC',
+          inss: p.salarial,
+          irpf: p.salarial,
+        },
+        Object.entries(p.valorPorMes)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([ym, devido]) => ({ ym, devido, pago: 0 }))
+      );
+      if (p.salarial) somarFgts(oc);
+      continue;
+    }
     if (j.de > j.ate) {
       avisos.push(`${p.nome}: todo o período está prescrito.`);
       continue;
@@ -328,6 +346,12 @@ export function apurarVerbas(calc: CalculoTrabalhista): ResultadoVerbas {
       oc = mensal(j, (_, prop) => p.valor * prop);
     }
 
+    if (p.pagoPorMes) {
+      const pagos = p.pagoPorMes;
+      oc = oc.map((o) => ({ ...o, pago: pagos[o.ym] ?? 0 }));
+      memoria += ', menos o pago no contracheque';
+    }
+
     const lancadas = incluir({ ...base, nome: p.nome, memoria, inss: salarial, irpf: salarial }, oc);
     if (salarial) somarFgts(lancadas);
     if (!p.reflexos || !salarial || !lancadas.length) continue;
@@ -349,7 +373,7 @@ export function apurarVerbas(calc: CalculoTrabalhista): ResultadoVerbas {
         oc2
       );
 
-    const media = new Map(lancadas.map((o) => [o.ym, o.devido]));
+    const media = new Map(lancadas.map((o) => [o.ym, o.devido - o.pago]));
     if (p.dsr) {
       const dois = c.ec141 && j.ate >= INICIO_EC141;
       escolheRepouso ||= dois;
@@ -360,7 +384,7 @@ export function apurarVerbas(calc: CalculoTrabalhista): ResultadoVerbas {
         'DSR',
         !dois ? antes.replace('v', 'V') : j.de >= INICIO_EC141 ? depois.replace(/^./, (l) => l.toUpperCase()) : `Até 15/12/2026, ${antes}; depois, ${depois}`,
         ASSUNTO[p.tipo],
-        lancadas.map((o) => ({ ym: o.ym, devido: o.devido * repousoDoMes(o.ym, j), pago: 0 }))
+        lancadas.map((o) => ({ ym: o.ym, devido: (o.devido - o.pago) * repousoDoMes(o.ym, j), pago: 0 }))
       );
       somarFgts(dsr);
       // OJ 394 da SDI-1: o DSR majorado repercute nas demais verbas só no trabalho prestado a partir de 20/03/2023
