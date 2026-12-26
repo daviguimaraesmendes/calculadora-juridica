@@ -1,5 +1,6 @@
 import React from 'react';
 import { Briefcase, Calculator, FileText, Sparkles } from 'lucide-react';
+import { AbrirPjc } from './AbrirPjc';
 
 interface Props {
   /** Há um cálculo em andamento neste navegador */
@@ -58,6 +59,10 @@ export const StartScreen: React.FC<Props> = ({ hasCurrent, currentLabel, onManua
             <FileText size={14} /> Exportar em .PJC
           </span>
         </a>
+      </div>
+
+      <div className="start-pjc">
+        <span>Já tem o cálculo no PJe-Calc?</span> <AbrirPjc>Abrir arquivo .PJC</AbrirPjc>
       </div>
 
       <p className="field-hint start-note">

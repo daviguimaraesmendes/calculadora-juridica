@@ -4,7 +4,7 @@ import { formatBRL, formatDateBR, formatYMBR } from '../utils/format';
 import { lerContracheque, type Contracheque } from './contracheque';
 import { aplicarContracheques, aplicarPonto, faixasSalariais, mediaMensal, pagasPorMes, temHorasExtras, VERBAS_DO_PONTO } from './documentos';
 import { lerDocumento, type Documento } from './lerDocumento';
-import { apurarPonto, CRITERIOS_PADRAO, formatarMarca, formatarMinutos, lerAfd, lerLinhas, pareceAfd, type Celula, type CriteriosPonto, type Trabalhador } from './ponto';
+import { apurarPonto, CRITERIOS_PADRAO, formatarMarca, formatarMinutos, lerAfd, lerLinhas, mesesAlternados, pareceAfd, type Celula, type CriteriosPonto, type Trabalhador } from './ponto';
 import type { CalculoTrabalhista } from './types';
 
 interface Props {
@@ -17,6 +17,7 @@ type Aba = 'PONTO' | 'CONTRACHEQUE';
 
 const JORNADAS: Record<string, [string, number, number]> = {
   '8-44': ['8 horas por dia e 44 por semana', 480, 2640],
+  '720-44': ['7h20 de segunda a sábado', 440, 2640],
   '848-44': ['8h48 de segunda a sexta', 528, 2640],
   '8-40': ['8 horas por dia e 40 por semana', 480, 2400],
   '6-36': ['6 horas por dia e 36 por semana', 360, 2160],
@@ -135,6 +136,7 @@ const Ponto: React.FC<Pick<Props, 'calc' | 'onAplicar'>> = ({ calc, onAplicar })
     const [, diaria, semanal] = JORNADAS[jornada];
     return apurarPonto(dias, { ...criterios, diaria, semanal });
   }, [leitura, pessoas, pessoa, criterios, jornada]);
+  const alternados = jornada === '12x36' ? [] : mesesAlternados(r.dias);
   const { admissao, demissao } = calc.contrato;
   const fora = r.meses.filter((m) => (admissao && m.ym < admissao.slice(0, 7)) || (demissao && m.ym > demissao.slice(0, 7)));
   const verbas = VERBAS_DO_PONTO.filter((v) => r.total[v.campo] > 0);
@@ -212,7 +214,12 @@ const Ponto: React.FC<Pick<Props, 'calc' | 'onAplicar'>> = ({ calc, onAplicar })
           <p className="field-hint">
             {r.meses.length} {r.meses.length === 1 ? 'mês lido' : 'meses lidos'}, de {formatYMBR(r.meses[0].ym)} a {formatYMBR(r.meses[r.meses.length - 1].ym)}. Feriados estaduais e municipais não são reconhecidos.
           </p>
-          {r.incompletos > 0 && <div className="notice-box">{r.incompletos} {r.incompletos === 1 ? 'dia ficou' : 'dias ficaram'} fora da conta por ter número ímpar de marcações.</div>}
+          {alternados.length > 0 && (
+            <div className="notice-box">
+              {alternados.length === 1 ? 'Um mês tem' : `${alternados.length} meses têm`} trabalho dia sim, dia não, como na escala 12x36 (de {formatYMBR(alternados[0])} a {formatYMBR(alternados[alternados.length - 1])}). Se for o caso, mude a jornada do contrato acima.
+            </div>
+          )}
+          {r.incompletos > 0 && <div className="notice-box">{r.incompletos} {r.incompletos === 1 ? 'dia ficou' : 'dias ficaram'} fora da conta por falta de marcação.</div>}
           {(leitura?.ignoradas.length ?? 0) > 0 && <div className="notice-box">{leitura!.ignoradas.length} linha(s) com horários sem data reconhecida. Exemplo: "{leitura!.ignoradas[0]}".</div>}
           {fora.length > 0 && <div className="notice-box">Há cartões fora das datas do contrato ({fora.map((m) => formatYMBR(m.ym)).join(', ')}). Esses meses não entram.</div>}
           <details className="trab-mais">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apurarPonto, CRITERIOS_PADRAO, lerAfd, lerLinhas, pareceAfd, sequencia, type CriteriosPonto, type DiaPonto } from './ponto';
+import { apurarPonto, CRITERIOS_PADRAO, lerAfd, lerLinhas, mesesAlternados, pareceAfd, sequencia, type CriteriosPonto, type DiaPonto } from './ponto';
 
 const h = (s: string) => +s.slice(0, 2) * 60 + +s.slice(3);
 const dia = (data: string, ...marcas: string[]): DiaPonto => ({ data, marcas: sequencia(marcas.map(h)) });
@@ -57,6 +57,43 @@ describe('leitura de linhas', () => {
   });
   it('mostra a linha com horários que não tem data reconhecida', () => {
     expect(lerLinhas([['04 08:00 12:00 13:00 17:00']]).ignoradas).toHaveLength(1);
+  });
+});
+
+describe('cartão com barras, abonos e páginas repetidas', () => {
+  const cartao = [
+    ['Data', 'Ent1', 'Sai1', 'Ent2', 'Sai2', 'Exec | Ad.Not |Atraso | Falta', '| Abono'],
+    ['04/03/2024', 'SEG', '08:12 12:00 13:00 17:00', '|', '|00:12P |', '|'],
+    ['05/03/2024', 'TER', 'DESC(00:00 - 23:59)', '|', '|', '|'],
+    ['06/03/2024', 'QUA', 'FALTA', '|', '|', '| 08:00P |'],
+    ['07/03/2024', 'QUI', '08:00 12:00', '*', '*', 'ABONO', '|', '|', '|04:00'],
+    ['08/03/2024', 'SEX', '08:00 12:00 13:00 17:00 00:30C', '|', '|', '|'],
+    ['Cód.Abono', 'Descrição', 'Início', 'Fim'],
+    ['003', 'BANCO DE HORAS', '12:00', '13:00'],
+    ['000036', '08:00 as 17:00'],
+  ];
+  it('lê só as marcações', () => {
+    const l = lerLinhas([...cartao, ...cartao]);
+    expect(l.dias.map((d) => [d.data, d.marcas.length, d.falta])).toEqual([
+      ['2024-03-04', 4, undefined],
+      ['2024-03-07', 2, true],
+      ['2024-03-08', 4, undefined],
+    ]);
+    expect(l.ignoradas).toEqual([]);
+    expect(apurar(l.dias)).toMatchObject({ incompletos: 1, total: { trabalhado: 468 + 480 } });
+  });
+  it('fica com a versão corrigida do dia e soma os turnos em linhas separadas', () => {
+    const l = lerLinhas([['04/03/2024 08:00 12:00 13:00'], ['04/03/2024 08:00 12:00 13:00 17:00'], ['05/03/2024 08:00 12:00'], ['05/03/2024 13:00 17:00']]);
+    expect(l.dias.map((d) => d.marcas.length)).toEqual([4, 4]);
+  });
+  it('tabela toda separada por barras', () => {
+    const l = lerLinhas([['Data | Entrada | Saída | Entrada | Saída | Total'], ['04/03/2024 | 08:00 | 12:00 | 13:00 | 17:00 | 08:00']]);
+    expect(l.dias[0].marcas).toHaveLength(4);
+  });
+  it('reconhece o trabalho dia sim, dia não', () => {
+    const dias = [1, 3, 5, 7, 9, 11].map((n) => dia(`2024-03-${String(n).padStart(2, '0')}`, '07:00', '12:00', '13:00', '19:00'));
+    expect(mesesAlternados(dias)).toEqual(['2024-03']);
+    expect(mesesAlternados(['04', '05', '06', '07', '08'].map((d) => dia(`2024-03-${d}`, '08:00', '12:00')))).toEqual([]);
   });
 });
 

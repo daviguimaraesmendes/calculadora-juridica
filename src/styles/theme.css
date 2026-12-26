@@ -1154,6 +1154,15 @@ table.series-grid th {
   color: var(--dm-accent-strong);
 }
 
+.start-pjc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 20px;
+}
+
 .start-note {
   margin-top: 20px;
 }

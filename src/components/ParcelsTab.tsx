@@ -523,7 +523,7 @@ export const ParcelsTab: React.FC<Props> = ({
             valueKind="MONEY"
             valueLabel="valor original"
             importLabel={(n) => `Importar ${n} parcela(s)`}
-            hint="Aceita planilhas (.xlsx, .xls, .ods, .csv) e PDFs com camada de texto (demonstrativos do PJe-Calc, de contadorias ou da parte contrária). As colunas de data, valor e descrição são detectadas automaticamente e podem ser ajustadas; confira a prévia antes de importar."
+            hint="Aceita planilhas (.xlsx, .xls, .ods, .csv) e PDFs com camada de texto (demonstrativos do PJe-Calc, de contadorias ou da parte contrária) e o arquivo .PJC do PJe-Calc. As colunas de data, valor e descrição são detectadas automaticamente e podem ser ajustadas; confira a prévia antes de importar."
             extraOptions={
               <div className="grid-3">
                 <div className="field">

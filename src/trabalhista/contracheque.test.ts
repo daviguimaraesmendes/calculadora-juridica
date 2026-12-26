@@ -35,6 +35,19 @@ describe('contracheque', () => {
     const c = lerContracheque([['001 Salário base', '30,00', '2.000,00'], ['Total Vencimentos', 'Total Descontos'], ['2.100,00', '150,00']])!;
     expect(c).toMatchObject({ vencimentos: 2100, descontos: 150, confere: false });
   });
+  it('mês sem barra e totais em blocos de rótulos', () => {
+    const c = lerContracheque([
+      ['Razão Social: EMPRESA FICTÍCIA LTDA', 'Mês/Ano'],
+      ['CNPJ: 00.000.000/0001-00', '032026'],
+      ['0002', 'DIAS TRABALHADOS', '30', '2.000,00'],
+      ['0003', 'DESC. INSS', '9', '150,00'],
+      ['Base FGTS', 'Base IR', 'Total Proventos', 'Total Descontos'],
+      ['1.900,00', '1.850,00', '2.000,00', '150,00'],
+      ['FGTS', 'Salário Contribuição', 'Valor Liquido'],
+      ['152,00', '1.900,00', '1.850,00'],
+    ])!;
+    expect(c).toMatchObject({ competencia: '2026-03', vencimentos: 2000, descontos: 150, liquido: 1850, confere: true });
+  });
   it('linha "Totais" com as duas colunas e salário-base na própria rubrica', () => {
     const c = lerContracheque([
       ['001', 'SALARIO BASE', '30,00', '3.500,00'],

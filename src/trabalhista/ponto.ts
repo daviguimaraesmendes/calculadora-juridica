@@ -9,6 +9,8 @@ export interface DiaPonto {
   data: string;
   /** Entradas e saídas alternadas. Depois da meia-noite, passam de 1440. */
   marcas: number[];
+  /** O cartão indica marcação faltando no dia. */
+  falta?: boolean;
 }
 
 export interface Trabalhador {
@@ -113,7 +115,9 @@ export function agrupar(instantes: number[]): DiaPonto[] {
 const HORARIO = /(?<![\d:.,/+-])([01]?\d|2[0-3])[:h]([0-5]\d)(?::[0-5]\d)?(?![\d:])/g;
 const DATA_CHEIA = /(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?!\d)|(\d{4})-(\d{2})-(\d{2})/;
 const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-const CABECALHO = /^(entrada|sa[ií]da|ent\b|sai\b|e ?\d|s ?\d|in[ií]cio|fim|retorno|volta|marca[cç]|batida)/i;
+const CABECALHO = /^(entrada|sa[ií]da|(?:ent|sai)\.?\s*\d*\b|e ?\d|s ?\d|in[ií]cio|fim|retorno|volta|marca[cç]|batida)/i;
+/** Horário previsto entre parênteses, como "DESC(00:00 - 23:59)", e saldo seguido de C, que não são marcações. */
+const PREVISTO = /\([^()]*\d:\d\d[^()]*\)|\d{1,3}:\d\dC\b/g;
 const NAO_E_DIA = /emiss[aã]o|emitid|impress|gerad[oa]|admiss|assinatura|p[aá]gina/i;
 
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -203,6 +207,20 @@ export function sequencia(horarios: number[], maximo = 0): number[] {
   return out;
 }
 
+/** A mesma data pode vir em duas emissões do cartão. Repetição ou versão corrigida não é outra jornada. */
+function juntarLinha(linhas: LinhaDoDia[], nova: LinhaDoDia): LinhaDoDia[] {
+  const i = linhas.findIndex(
+    (l) => l.horarios.length > 1 && l.horarios.filter((h) => nova.horarios.includes(h)).length * 2 >= Math.min(l.horarios.length, nova.horarios.length),
+  );
+  if (i < 0) return [...linhas, nova];
+  return nova.horarios.length > linhas[i].horarios.length ? linhas.map((l, k) => (k === i ? nova : l)) : linhas;
+}
+
+interface LinhaDoDia {
+  horarios: number[];
+  falta: boolean;
+}
+
 export interface LeituraPonto {
   dias: DiaPonto[];
   /** Linhas com data e horário que não puderam ser usadas. */
@@ -213,13 +231,20 @@ export interface LeituraPonto {
 export function lerLinhas(linhas: Celula[][], maximo = 0): LeituraPonto {
   let periodo: Periodo | null = null;
   let colunas: number[] | null = null;
-  const porDia = new Map<string, number[][]>();
+  // Barras até a última coluna de entrada ou saída: depois delas vêm atrasos, faltas e abonos.
+  let barras = 0;
+  const porDia = new Map<string, LinhaDoDia[]>();
   const ignoradas: string[] = [];
   for (const linha of linhas) {
     const celulas = linha.map(textoDaCelula);
     const cabecalho = celulas.flatMap((c, i) => (CABECALHO.test(c) && !/\d:\d/.test(c) ? [i] : []));
     if (cabecalho.length >= 2) {
+      // Tabela de abonos no rodapé: "Cód. Abono, Descrição, Início, Fim".
+      if (/^c[oó]d/i.test(celulas.find(Boolean) ?? '')) continue;
       colunas = cabecalho;
+      const barrasEm = (s: string) => s.split('|').length - 1;
+      const ate = barrasEm(celulas.slice(0, cabecalho[cabecalho.length - 1] + 1).join(' '));
+      barras = barrasEm(celulas.join(' ')) > ate ? ate + 1 : 0;
       continue;
     }
     const texto = celulas.join('  ').trim();
@@ -230,22 +255,26 @@ export function lerLinhas(linhas: Celula[][], maximo = 0): LeituraPonto {
     }
     const data = dataDaLinha(celulas.filter(Boolean), periodo);
     const ler = (s: string) => [...s.matchAll(HORARIO)].map((m) => +m[1] * 60 + +m[2]);
-    const semData = texto.replace(DATA_CHEIA, ' ');
+    const util = barras ? texto.split('|').slice(0, barras).join('|') : texto;
+    const semData = util.replace(DATA_CHEIA, ' ').replace(PREVISTO, ' ');
     // As posições das colunas só valem quando a linha está alinhada ao cabeçalho.
-    const porColuna = colunas && colunas[colunas.length - 1] < celulas.length ? ler(colunas.map((i) => celulas[i]).join('  ')) : [];
+    const porColuna = !barras && colunas && colunas[colunas.length - 1] < celulas.length ? ler(colunas.map((i) => celulas[i]).join('  ').replace(PREVISTO, ' ')) : [];
     const horarios = porColuna.length >= 2 ? porColuna : ler(semData);
     if (!data) {
-      if (horarios.length >= 2 && /^\W*\d/.test(texto)) ignoradas.push(texto.slice(0, 120));
+      if (horarios.length >= 2 && /^\W*\d{1,2}(?!\d)/.test(texto)) ignoradas.push(texto.slice(0, 120));
       continue;
     }
-    if (horarios.length) porDia.set(data, [...(porDia.get(data) ?? []), horarios]);
+    if (horarios.length) porDia.set(data, juntarLinha(porDia.get(data) ?? [], { horarios, falta: /(?<!\S)\*(?!\S)/.test(semData) }));
   }
   // Uma marcação por linha é registro solto do relógio: agrupa pelas pausas.
   const listas = [...porDia.values()];
-  const soltas = listas.flat().length > 0 && listas.flat().every((h) => h.length === 1) && listas.some((l) => l.length > 1);
+  const soltas = listas.flat().length > 0 && listas.flat().every((l) => l.horarios.length === 1) && listas.some((l) => l.length > 1);
   const dias = soltas
-    ? agrupar([...porDia].flatMap(([data, l]) => l.flat().map((h) => numeroDoDia(data) * 1440 + h)))
-    : [...porDia].map(([data, l]) => ({ data, marcas: sequencia(l.flat(), maximo) }));
+    ? agrupar([...porDia].flatMap(([data, l]) => l.flatMap((d) => d.horarios).map((h) => numeroDoDia(data) * 1440 + h)))
+    : [...porDia].map(([data, l]) => {
+        const dia: DiaPonto = { data, marcas: sequencia(l.flatMap((d) => d.horarios), maximo) };
+        return l.some((d) => d.falta) ? { ...dia, falta: true } : dia;
+      });
   return { dias: dias.sort((a, b) => a.data.localeCompare(b.data)), ignoradas };
 }
 
@@ -299,7 +328,7 @@ export interface TotaisPonto {
 export interface DiaApurado extends TotaisPonto {
   data: string;
   marcas: number[];
-  /** Número ímpar de marcações: fica fora da conta. */
+  /** Falta marcação ou o número delas é ímpar: fica fora da conta. */
   incompleto: boolean;
 }
 
@@ -340,8 +369,8 @@ export function apurarPonto(dias: DiaPonto[], c: CriteriosPonto): ResultadoPonto
   let semana = -1;
   let acumulado = 0;
   let fimAnterior: number | null = null;
-  for (const { data, marcas } of [...dias].sort((a, b) => a.data.localeCompare(b.data) || a.marcas[0] - b.marcas[0])) {
-    const dia: DiaApurado = { ...zero(), data, marcas, incompleto: marcas.length % 2 === 1 };
+  for (const { data, marcas, falta } of [...dias].sort((a, b) => a.data.localeCompare(b.data) || a.marcas[0] - b.marcas[0])) {
+    const dia: DiaApurado = { ...zero(), data, marcas, incompleto: !!falta || marcas.length % 2 === 1 };
     out.push(dia);
     if (!marcas.length) continue;
     const base = numeroDoDia(data) * 1440;
@@ -415,6 +444,13 @@ export function apurarPonto(dias: DiaPonto[], c: CriteriosPonto): ResultadoPonto
     total,
     incompletos: out.filter((d) => d.incompleto).length,
   };
+}
+
+/** Meses trabalhados dia sim, dia não, como na escala 12x36. */
+export function mesesAlternados(dias: DiaPonto[]): string[] {
+  const porMes = new Map<string, number[]>();
+  for (const { data, marcas } of dias) if (marcas.length) porMes.set(data.slice(0, 7), [...(porMes.get(data.slice(0, 7)) ?? []), numeroDoDia(data)]);
+  return [...porMes].filter(([, d]) => d.length >= 5 && d.slice(1).filter((n, i) => n - d[i] === 2).length >= (d.length - 1) * 0.8).map(([ym]) => ym);
 }
 
 /** Horas decimais, com duas casas. */

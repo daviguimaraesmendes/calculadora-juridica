@@ -12,6 +12,7 @@ import { calculoExemplo, calculoVazio } from './padrao';
 import { PedidosCard } from './PedidosCard';
 import { gerarPjc } from './pjc';
 import { lerPjc } from './pjcLeitura';
+import { guardarParaCreditos, retirarParaTrabalhista } from './pjcPassagem';
 import { RescisaoCard } from './RescisaoCard';
 import { calcular } from './resultado';
 import { ResultadoCard } from './ResultadoCard';
@@ -66,6 +67,21 @@ export const TrabalhistaApp: React.FC = () => {
   };
   const podeTrocar = () => intocado(calc) || window.confirm('O cálculo que está na tela será substituído. Continuar?');
 
+  // .PJC escolhido na tela de entrada
+  useEffect(() => {
+    const aberto = retirarParaTrabalhista(sessionStorage);
+    if (aberto && podeTrocar()) trocar(aberto.calc, aberto.avisos, `Confira o que veio de "${aberto.nome}"`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const abrirCreditos = () => {
+    try {
+      guardarParaCreditos(sessionStorage, calc);
+      window.location.assign('../');
+    } catch {
+      setErro('O navegador não permitiu levar o cálculo. Na atualização de créditos, use a importação de arquivo na aba das parcelas.');
+    }
+  };
+
   const exportarPjc = () => {
     if (!r) return;
     setErro('');
@@ -115,6 +131,13 @@ export const TrabalhistaApp: React.FC = () => {
 
       <main className="main-content">
         {erro && <div className="notice-box trab-erro" role="alert">{erro}</div>}
+        {calc.fazendaPublica && (
+          <div className="notice-box no-print">
+            <strong>Este .PJC é de processo contra a Fazenda Pública.</strong> Esta página aplica os critérios do devedor privado, e o total
+            abaixo não serve para ele. A atualização de créditos tem os critérios da Fazenda, com a EC nº 113/2021 e a EC nº 136/2025.
+            <div className="trab-linha"><button type="button" className="btn btn-primary btn-sm" onClick={abrirCreditos}>Abrir com o critério da Fazenda Pública</button></div>
+          </div>
+        )}
         {aviso.length > 0 && (
           <div className="notice-box no-print">
             <strong>{origemAviso}</strong>
@@ -125,7 +148,9 @@ export const TrabalhistaApp: React.FC = () => {
         {intocado(calc) && (
           <p className="trab-intro no-print">
             Informe o contrato e as verbas. Os reflexos, a correção e os juros saem na hora, nos critérios do PJe-Calc.{' '}
-            <button type="button" className="trab-abrir" onClick={() => trocar(calculoExemplo())}>Ver um exemplo preenchido</button>
+            <button type="button" className="trab-abrir" onClick={() => arquivo.current?.click()}>Abrir um arquivo .PJC</button>{' '}
+            ou{' '}
+            <button type="button" className="trab-abrir" onClick={() => trocar(calculoExemplo())}>ver um exemplo preenchido</button>
           </p>
         )}
         <div className="no-print">

@@ -39,6 +39,16 @@ export function lerXml(xml: string): No {
 const filho = (no: No | undefined, ...caminho: string[]): No | undefined =>
   caminho.reduce<No | undefined>((n, nome) => n?.filhos.find((f) => f.nome === nome), no);
 
+/** Primeiro nó com o nome, em qualquer nível, sem entrar nas verbas. */
+function achar(no: No, nome: string): No | undefined {
+  for (const f of no.filhos) {
+    if (f.nome === nome) return f;
+    const n = f.nome === 'verbas' ? undefined : achar(f, nome);
+    if (n) return n;
+  }
+  return undefined;
+}
+
 const texto = (no: No | undefined, ...caminho: string[]): string => {
   const t = filho(no, ...caminho)?.texto.trim() ?? '';
   return t === 'null' ? '' : t;
@@ -105,11 +115,15 @@ export function interpretarPjc(raiz: No): LeituraPjc {
   }
   if (!pedidos.length) throw new Error('Este .PJC não traz verbas com valores. Gere as ocorrências no PJe-Calc e exporte de novo.');
 
+  const atualizacao = achar(raiz, 'ParametrosDeAtualizacao');
+  const fazendaPublica = /FAZENDA/.test(texto(atualizacao, 'juros') + texto(atualizacao, 'indiceTrabalhista'));
   const demissao = data(raiz, 'dataDemissao');
   const ultima = numero(raiz, 'valorUltimaRemuneracao') || numero(raiz, 'valorMaiorRemuneracao');
   avisos.push('A forma de saída não vem no arquivo: confira no contrato.');
   if (ultima) avisos.push('O salário lido é a última remuneração informada no arquivo, e as verbas não dependem dele.');
   if (comFgts && comFgts < salariais) avisos.push('No arquivo, só parte das verbas tem FGTS. Aqui, ele é calculado sobre todas as salariais.');
+  if (!ultima) avisos.push('O arquivo não traz o salário. As verbas lidas não dependem dele, mas preencha se for acrescentar outras.');
+  if (!fazendaPublica) avisos.push('A correção e os juros são os desta página, e não os escolhidos no arquivo.');
   avisos.push('INSS, imposto de renda, custas e honorários do arquivo não foram lidos.');
 
   return {
@@ -134,6 +148,7 @@ export function interpretarPjc(raiz: No): LeituraPjc {
       },
       pedidos,
       fgtsSobreVerbas: comFgts > 0,
+      ...(fazendaPublica ? { fazendaPublica } : {}),
     },
   };
 }

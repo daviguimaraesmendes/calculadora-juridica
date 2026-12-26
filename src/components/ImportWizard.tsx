@@ -120,10 +120,10 @@ export const ImportWizard: React.FC<Props> = ({
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
         <label className="btn btn-primary" style={{ cursor: 'pointer' }}>
           {loading ? <Loader2 size={15} className="spin" /> : <FileUp size={15} />}
-          Escolher arquivo (Excel, ODS, CSV ou PDF)
+          Escolher arquivo (Excel, ODS, CSV, PDF{valueKind === 'MONEY' && ' ou .PJC'})
           <input
             type="file"
-            accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.pdf,application/pdf"
+            accept={`.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,.pdf,application/pdf${valueKind === 'MONEY' ? ',.pjc,.PJC' : ''}`}
             onChange={handleFile}
             style={{ display: 'none' }}
           />
